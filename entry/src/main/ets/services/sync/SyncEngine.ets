@@ -180,6 +180,20 @@ export class SyncEngine {
     try {
       this.emitProgress(onProgress, 'fetching_tree', 0, 1, '正在获取远端目录树...');
       const remoteTree = await this.provider.fetchRemoteTree(this.config, token);
+      const isInitialClone = this.entryMap.size === 0;
+      const remoteHasWelcome = remoteTree.some(
+        (item: RemoteTreeEntry) => item.type === 'blob' && item.path === AppConstants.WELCOME_NOTE_PATH
+      );
+
+      // Remove bundled welcome note before first clone (or if unmodified & absent from remote)
+      // so it is cleanly replaced by the user's real vault and never accidentally pushed to Gitee.
+      if (vault.exists(AppConstants.WELCOME_NOTE_PATH)) {
+        if ((isInitialClone && remoteTree.length > 0) || (!remoteHasWelcome && vault.isUnmodifiedWelcomeNote())) {
+          vault.deletePath(AppConstants.WELCOME_NOTE_PATH);
+          this.entryMap.delete(AppConstants.WELCOME_NOTE_PATH);
+        }
+      }
+
       const localFiles = vault.listAllFiles(true);
       const plan = SyncDiffEngine.computePlan(remoteTree, this.buildManifestSnapshot(), localFiles);
 
@@ -273,6 +287,13 @@ export class SyncEngine {
       if (result.pulledCount > 0 || result.deletedLocalCount > 0) {
         this.emitProgress(onProgress, 'indexing', 0, 1, '正在更新全文与双链索引...');
         await IndexService.getInstance().rebuildAll();
+      }
+
+      // If current active note was the removed welcome note or no longer exists, switch to first real note
+      const currentActive = AppStorage.get<string>(StorageKeys.ACTIVE_NOTE_PATH) ?? '';
+      if (!currentActive || !vault.exists(currentActive)) {
+        const mdNotes = vault.listMarkdownFiles();
+        AppStorage.setOrCreate<string>(StorageKeys.ACTIVE_NOTE_PATH, mdNotes.length > 0 ? mdNotes[0] : '');
       }
 
       this.emitProgress(onProgress, 'done', 1, 1, '同步完成');

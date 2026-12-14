@@ -25,6 +25,7 @@ interface SimNode extends GraphNodeInput {
   y: number;
   vx: number;
   vy: number;
+  deg: number;
   radius: number;
   resolvedColor: string;
 }
@@ -32,6 +33,13 @@ interface SimNode extends GraphNodeInput {
 interface SimEdge {
   a: SimNode;
   b: SimNode;
+  targetLen: number;
+}
+
+interface PlacedDisc {
+  cx: number;
+  cy: number;
+  r: number;
 }
 
 const FOLDER_PALETTE = [
@@ -63,6 +71,7 @@ export class ForceGraph {
   private activeNodeId = '';
   private searchQuery = '';
   private theme: 'light' | 'dark' = 'light';
+  private isGlobalMode = true;
 
   // Camera transform (screen = world * scale + offset)
   private scale = 1;
@@ -70,7 +79,7 @@ export class ForceGraph {
   private offsetY = 0;
 
   // Simulation
-  private alpha = 1;
+  private alpha = 0;
   private rafId = 0;
 
   // Pointer / Touch state
@@ -116,10 +125,7 @@ export class ForceGraph {
   }
 
   public resetView(): void {
-    const rect = this.canvas.getBoundingClientRect();
-    this.scale = 1;
-    this.offsetX = rect.width / 2;
-    this.offsetY = rect.height / 2;
+    this.fitToView();
     this.draw();
   }
 
@@ -127,12 +133,13 @@ export class ForceGraph {
     this.theme = payload.theme ?? this.theme;
     this.activeNodeId = payload.activeNodeId ?? '';
     this.searchQuery = (payload.searchQuery ?? '').trim().toLowerCase();
+    this.isGlobalMode = payload.mode !== 'local';
 
     let rawNodes = payload.nodes;
     let rawEdges = payload.edges;
 
     // 1-hop local graph filter
-    if (payload.mode === 'local' && this.activeNodeId) {
+    if (!this.isGlobalMode && this.activeNodeId) {
       const keep = new Set<string>([this.activeNodeId]);
       for (const e of rawEdges) {
         if (e.source === this.activeNodeId) keep.add(e.target);
@@ -148,12 +155,8 @@ export class ForceGraph {
       degreeMap.set(e.target, (degreeMap.get(e.target) ?? 0) + 1);
     }
 
-    const spread = Math.max(160, Math.sqrt(rawNodes.length) * 34);
     const nodeMap = new Map<string, SimNode>();
-
-    this.nodes = rawNodes.map((n, idx) => {
-      const angle = (idx / Math.max(1, rawNodes.length)) * Math.PI * 2 * 3;
-      const dist = spread * (0.25 + 0.75 * ((idx % 17) / 17));
+    this.nodes = rawNodes.map((n) => {
       const deg = n.degree ?? degreeMap.get(n.id) ?? 0;
       const color =
         n.color ||
@@ -162,30 +165,223 @@ export class ForceGraph {
           : '#7A828E');
       const sim: SimNode = {
         ...n,
-        x: Math.cos(angle) * dist,
-        y: Math.sin(angle) * dist,
+        x: 0,
+        y: 0,
         vx: 0,
         vy: 0,
-        radius: Math.min(13, 4.5 + Math.sqrt(deg) * 1.9),
+        deg,
+        radius: Math.min(13.5, 3.6 + Math.sqrt(deg) * 1.75),
         resolvedColor: color
       };
       nodeMap.set(n.id, sim);
       return sim;
     });
 
+    const baseSpringLen = this.nodes.length > 60 ? 142 : 120;
     this.edges = [];
     for (const e of rawEdges) {
       const a = nodeMap.get(e.source);
       const b = nodeMap.get(e.target);
       if (a && b && a !== b) {
-        this.edges.push({ a, b });
+        const hubBonus = Math.min(95, (a.deg + b.deg) * 3.2);
+        this.edges.push({ a, b, targetLen: baseSpringLen + hubBonus });
       }
     }
 
+    // Seed positions by connected components so clusters start untangled
+    this.seedComponentLayout();
+
+    // Synchronously pre-warm layout so the first frame opens spacious & settled
+    this.prewarmSimulation(this.nodes.length > 60 ? 155 : 100);
+
     this.selectedNode = this.activeNodeId ? nodeMap.get(this.activeNodeId) ?? null : null;
-    this.resetView();
-    this.alpha = 1;
+    this.fitToView();
+    this.alpha = 0.1;
+    this.draw();
     this.startLoop();
+  }
+
+  private seedComponentLayout(): void {
+    const n = this.nodes.length;
+    if (n === 0) return;
+
+    const adj = new Map<SimNode, SimNode[]>();
+    for (const node of this.nodes) {
+      adj.set(node, []);
+    }
+    for (const edge of this.edges) {
+      adj.get(edge.a)?.push(edge.b);
+      adj.get(edge.b)?.push(edge.a);
+    }
+
+    const visited = new Set<SimNode>();
+    const multiComponents: SimNode[][] = [];
+    const orphans: SimNode[] = [];
+
+    for (const node of this.nodes) {
+      if (visited.has(node)) continue;
+      const comp: SimNode[] = [];
+      const queue: SimNode[] = [node];
+      visited.add(node);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        comp.push(cur);
+        const neighbors = adj.get(cur) || [];
+        for (const nb of neighbors) {
+          if (!visited.has(nb)) {
+            visited.add(nb);
+            queue.push(nb);
+          }
+        }
+      }
+      if (comp.length === 1) {
+        orphans.push(comp[0]);
+      } else {
+        multiComponents.push(comp);
+      }
+    }
+
+    // Largest clusters first
+    multiComponents.sort((a, b) => b.length - a.length);
+
+    const placed: PlacedDisc[] = [];
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    let maxClusterExtent = 180;
+
+    for (let cIdx = 0; cIdx < multiComponents.length; cIdx++) {
+      const comp = multiComponents[cIdx];
+      const compRadius = 60 + Math.sqrt(comp.length) * 52;
+
+      // Find non-overlapping center along golden-angle spiral
+      let cx = 0;
+      let cy = 0;
+      if (placed.length > 0) {
+        let step = 1;
+        while (step < 800) {
+          const r = 45 * Math.sqrt(step);
+          const theta = step * goldenAngle;
+          const tx = Math.cos(theta) * r;
+          const ty = Math.sin(theta) * r;
+          let ok = true;
+          for (const d of placed) {
+            const minD = d.r + compRadius + 75;
+            const dx = tx - d.cx;
+            const dy = ty - d.cy;
+            if (dx * dx + dy * dy < minD * minD) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            cx = tx;
+            cy = ty;
+            break;
+          }
+          step++;
+        }
+      }
+      placed.push({ cx, cy, r: compRadius });
+      maxClusterExtent = Math.max(maxClusterExtent, Math.hypot(cx, cy) + compRadius);
+
+      // Seed nodes inside component by BFS rings from highest-degree hub
+      let hub = comp[0];
+      for (const item of comp) {
+        if (item.deg > hub.deg) hub = item;
+      }
+
+      const depthMap = new Map<SimNode, number>([[hub, 0]]);
+      const bfsQueue: SimNode[] = [hub];
+      const rings = new Map<number, SimNode[]>();
+
+      while (bfsQueue.length > 0) {
+        const cur = bfsQueue.shift()!;
+        const depth = depthMap.get(cur) ?? 0;
+        const list = rings.get(depth) ?? [];
+        list.push(cur);
+        rings.set(depth, list);
+        for (const nb of adj.get(cur) || []) {
+          if (!depthMap.has(nb)) {
+            depthMap.set(nb, depth + 1);
+            bfsQueue.push(nb);
+          }
+        }
+      }
+
+      rings.forEach((ringNodes, depth) => {
+        if (depth === 0) {
+          ringNodes[0].x = cx;
+          ringNodes[0].y = cy;
+          return;
+        }
+        const ringRadius = depth * 72 + Math.sqrt(ringNodes.length) * 20;
+        const phaseOffset = cIdx * 1.1 + depth * 0.45;
+        for (let i = 0; i < ringNodes.length; i++) {
+          const angle = phaseOffset + (i / ringNodes.length) * Math.PI * 2;
+          const jitter = ((i % 3) - 1) * 14;
+          ringNodes[i].x = cx + Math.cos(angle) * (ringRadius + jitter);
+          ringNodes[i].y = cy + Math.sin(angle) * (ringRadius + jitter);
+        }
+      });
+    }
+
+    // Place orphan nodes in a spacious outer halo ring (Obsidian-style starry periphery)
+    if (orphans.length > 0) {
+      orphans.sort((a, b) => a.folder.localeCompare(b.folder));
+      const baseRing = multiComponents.length > 0 ? maxClusterExtent + 95 : 140;
+      for (let i = 0; i < orphans.length; i++) {
+        const layer = Math.floor(i / 48);
+        const angle = i * goldenAngle;
+        const dist = baseRing + layer * 85 + (i % 7) * 14;
+        orphans[i].x = Math.cos(angle) * dist;
+        orphans[i].y = Math.sin(angle) * dist;
+      }
+    }
+  }
+
+  private prewarmSimulation(steps: number): void {
+    this.alpha = 1;
+    for (let s = 0; s < steps; s++) {
+      this.stepSimulation(0.985);
+    }
+    for (const node of this.nodes) {
+      node.vx = 0;
+      node.vy = 0;
+    }
+  }
+
+  private fitToView(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = rect.width || window.innerWidth || 380;
+    const h = rect.height || window.innerHeight || 640;
+
+    if (this.nodes.length === 0) {
+      this.scale = 1;
+      this.offsetX = w / 2;
+      this.offsetY = h / 2;
+      return;
+    }
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const n of this.nodes) {
+      if (n.x - n.radius < minX) minX = n.x - n.radius;
+      if (n.x + n.radius > maxX) maxX = n.x + n.radius;
+      if (n.y - n.radius < minY) minY = n.y - n.radius;
+      if (n.y + n.radius > maxY) maxY = n.y + n.radius;
+    }
+
+    const spanX = Math.max(120, maxX - minX + 90);
+    const spanY = Math.max(120, maxY - minY + 110);
+    const fitScale = Math.min((w - 36) / spanX, (h - 56) / spanY);
+    this.scale = Math.max(0.14, Math.min(1.25, fitScale));
+
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+    this.offsetX = w / 2 - midX * this.scale;
+    this.offsetY = h / 2 - midY * this.scale;
   }
 
   private resize(): void {
@@ -194,7 +390,9 @@ export class ForceGraph {
     this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (this.offsetX === 0 && this.offsetY === 0) {
+    if (this.nodes.length > 0 && this.offsetX === 0 && this.offsetY === 0) {
+      this.fitToView();
+    } else if (this.offsetX === 0 && this.offsetY === 0) {
       this.offsetX = rect.width / 2;
       this.offsetY = rect.height / 2;
     }
@@ -210,7 +408,7 @@ export class ForceGraph {
 
   private findNodeAt(sx: number, sy: number): SimNode | null {
     const { x, y } = this.screenToWorld(sx, sy);
-    const hitPad = 12 / this.scale;
+    const hitPad = 14 / this.scale;
     for (let i = this.nodes.length - 1; i >= 0; i--) {
       const n = this.nodes[i];
       const dx = n.x - x;
@@ -246,7 +444,7 @@ export class ForceGraph {
         this.draggingNode = hit;
         this.selectedNode = hit;
         this.onNodeHover(hit.label);
-        this.alpha = Math.max(this.alpha, 0.25);
+        this.alpha = Math.max(this.alpha, 0.22);
         this.startLoop();
       } else {
         this.isPanning = true;
@@ -264,7 +462,7 @@ export class ForceGraph {
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
-        const nextScale = Math.max(0.2, Math.min(4, this.pinchStartScale * (dist / this.pinchStartDist)));
+        const nextScale = Math.max(0.1, Math.min(5, this.pinchStartScale * (dist / this.pinchStartDist)));
         const ratio = nextScale / this.scale;
         this.offsetX = midX - (midX - this.offsetX) * ratio;
         this.offsetY = midY - (midY - this.offsetY) * ratio;
@@ -309,7 +507,7 @@ export class ForceGraph {
       (e) => {
         e.preventDefault();
         const factor = e.deltaY < 0 ? 1.12 : 0.89;
-        const nextScale = Math.max(0.2, Math.min(4, this.scale * factor));
+        const nextScale = Math.max(0.1, Math.min(5, this.scale * factor));
         const ratio = nextScale / this.scale;
         this.offsetX = e.clientX - (e.clientX - this.offsetX) * ratio;
         this.offsetY = e.clientY - (e.clientY - this.offsetY) * ratio;
@@ -323,9 +521,9 @@ export class ForceGraph {
   private startLoop(): void {
     if (this.rafId) return;
     const tick = () => {
-      this.stepSimulation();
+      this.stepSimulation(0.975);
       this.draw();
-      if (this.alpha > 0.012 || this.draggingNode) {
+      if (this.alpha > 0.01 || this.draggingNode) {
         this.rafId = requestAnimationFrame(tick);
       } else {
         this.rafId = 0;
@@ -334,29 +532,39 @@ export class ForceGraph {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  private stepSimulation(): void {
+  private stepSimulation(decay: number): void {
     const n = this.nodes.length;
     if (n === 0) return;
 
-    const repulsion = 900;
-    const springLen = 78;
-    const springK = 0.035;
-    const centerPull = 0.008;
-    const damping = 0.84;
+    const isLarge = n > 60;
+    const repulsion = isLarge ? 4800 : 2800;
+    const cutoffSq = isLarge ? 810000 : 360000; // 900px long-range separation for clusters
+    const springK = 0.022;
+    const centerPull = isLarge ? 0.0022 : 0.005;
+    const damping = 0.82;
+    const maxSpeed = 28 * Math.max(0.25, this.alpha);
 
-    // Pairwise repulsion
+    // Pairwise long-range repulsion + soft collision separation
     for (let i = 0; i < n; i++) {
       const a = this.nodes[i];
       for (let j = i + 1; j < n; j++) {
         const b = this.nodes[j];
         let dx = b.x - a.x;
         let dy = b.y - a.y;
-        let distSq = dx * dx + dy * dy + 0.1;
-        if (distSq > 90000) continue; // cutoff at 300px for perf
-        const force = (repulsion * this.alpha) / distSq;
-        const invDist = 1 / Math.sqrt(distSq);
-        const fx = dx * invDist * force;
-        const fy = dy * invDist * force;
+        let distSq = dx * dx + dy * dy + 0.25;
+        if (distSq > cutoffSq) continue;
+
+        const dist = Math.sqrt(distSq);
+        let force = (repulsion * this.alpha) / distSq;
+
+        // Extra soft collision push so nodes never overlap
+        const minSep = a.radius + b.radius + 24;
+        if (dist < minSep) {
+          force += (minSep - dist) * 0.16 * this.alpha;
+        }
+
+        const fx = (dx / dist) * force;
+        const fy = (dy / dist) * force;
         a.vx -= fx;
         a.vy -= fy;
         b.vx += fx;
@@ -364,12 +572,12 @@ export class ForceGraph {
       }
     }
 
-    // Spring attraction along edges
+    // Spring attraction along edges (hub-aware rest lengths)
     for (const edge of this.edges) {
       const dx = edge.b.x - edge.a.x;
       const dy = edge.b.y - edge.a.y;
       const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const diff = (dist - springLen) * springK * this.alpha;
+      const diff = (dist - edge.targetLen) * springK * this.alpha;
       const fx = (dx / dist) * diff;
       const fy = (dy / dist) * diff;
       edge.a.vx += fx;
@@ -378,16 +586,25 @@ export class ForceGraph {
       edge.b.vy -= fy;
     }
 
-    // Integrate + center gravity
+    // Integrate + gentle center gravity (lighter on orphans so they form a serene outer halo)
     for (const node of this.nodes) {
       if (node === this.draggingNode) continue;
-      node.vx = (node.vx - node.x * centerPull * this.alpha) * damping;
-      node.vy = (node.vy - node.y * centerPull * this.alpha) * damping;
-      node.x += node.vx;
-      node.y += node.vy;
+      const pull = node.deg === 0 ? centerPull * 0.45 : centerPull;
+      let vx = (node.vx - node.x * pull * this.alpha) * damping;
+      let vy = (node.vy - node.y * pull * this.alpha) * damping;
+      const speed = Math.hypot(vx, vy);
+      if (speed > maxSpeed) {
+        const ratio = maxSpeed / speed;
+        vx *= ratio;
+        vy *= ratio;
+      }
+      node.vx = vx;
+      node.vy = vy;
+      node.x += vx;
+      node.y += vy;
     }
 
-    this.alpha *= 0.985;
+    this.alpha *= decay;
   }
 
   private draw(): void {
@@ -413,53 +630,120 @@ export class ForceGraph {
       }
     }
 
-    // Draw edges
+    // Draw edges (delicate Obsidian-like threads)
     for (const e of this.edges) {
-      const isHighlighted = focusNode && (e.a.id === focusNode.id || e.b.id === focusNode.id);
+      const isHighlighted = Boolean(focusNode && (e.a.id === focusNode.id || e.b.id === focusNode.id));
+      const dimmed = Boolean(focusNode && !isHighlighted);
       ctx.beginPath();
       ctx.moveTo(e.a.x, e.a.y);
       ctx.lineTo(e.b.x, e.b.y);
-      ctx.lineWidth = isHighlighted ? 1.8 / this.scale : 0.9 / this.scale;
+      ctx.lineWidth = isHighlighted ? 1.8 / this.scale : 0.75 / this.scale;
       ctx.strokeStyle = isHighlighted
         ? isDark
-          ? 'rgba(91, 181, 176, 0.85)'
-          : 'rgba(46, 111, 109, 0.75)'
+          ? 'rgba(91, 181, 176, 0.88)'
+          : 'rgba(46, 111, 109, 0.82)'
         : isDark
-        ? 'rgba(155, 163, 171, 0.2)'
-        : 'rgba(101, 109, 118, 0.22)';
+        ? dimmed
+          ? 'rgba(155, 163, 171, 0.11)'
+          : 'rgba(155, 163, 171, 0.26)'
+        : dimmed
+        ? 'rgba(101, 109, 118, 0.1)'
+        : 'rgba(101, 109, 118, 0.24)';
       ctx.stroke();
     }
 
     // Draw nodes
-    const showLabels = this.scale >= 0.72 || this.nodes.length <= 45;
-    ctx.font = `${Math.max(9, 11 / Math.sqrt(this.scale))}px "HarmonyOS Sans SC", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-
     for (const node of this.nodes) {
       const matchesSearch =
         !this.searchQuery ||
         node.label.toLowerCase().includes(this.searchQuery) ||
         node.folder.toLowerCase().includes(this.searchQuery);
       const dimmed =
-        (this.searchQuery && !matchesSearch) || (focusNode && !neighbors.has(node.id));
+        (Boolean(this.searchQuery) && !matchesSearch) || (Boolean(focusNode) && !neighbors.has(node.id));
 
-      ctx.globalAlpha = dimmed ? 0.2 : 1;
+      ctx.globalAlpha = dimmed ? 0.18 : 1;
+
+      if (node.id === this.activeNodeId || node === focusNode) {
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius + 4 / this.scale, 0, Math.PI * 2);
+        ctx.fillStyle = isDark ? 'rgba(91, 181, 176, 0.24)' : 'rgba(46, 111, 109, 0.2)';
+        ctx.fill();
+      }
+
       ctx.beginPath();
       ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
       ctx.fillStyle = node.resolvedColor;
       ctx.fill();
 
       if (node.id === this.activeNodeId || node === focusNode) {
-        ctx.lineWidth = 2.2 / this.scale;
+        ctx.lineWidth = 2.0 / this.scale;
         ctx.strokeStyle = isDark ? '#FFFFFF' : '#1F2328';
         ctx.stroke();
       }
+    }
 
-      if (showLabels || node.id === this.activeNodeId || (this.searchQuery && matchesSearch)) {
-        ctx.fillStyle = isDark ? '#E6E3DC' : '#1F2328';
-        ctx.fillText(node.label, node.x, node.y + node.radius + 3);
+    // Draw labels in screen-readable size with simple collision culling
+    ctx.globalAlpha = 1;
+    const showAllLabels = this.scale >= 0.72 || this.nodes.length <= 45;
+    const fontPx = Math.max(10, Math.min(13, 11.5)) / this.scale;
+    ctx.font = `${fontPx}px "HarmonyOS Sans SC", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    const labelCandidates = this.nodes
+      .filter((node) => {
+        const matchesSearch =
+          Boolean(this.searchQuery) &&
+          (node.label.toLowerCase().includes(this.searchQuery) ||
+            node.folder.toLowerCase().includes(this.searchQuery));
+        const isPriority =
+          node.id === this.activeNodeId ||
+          node === focusNode ||
+          matchesSearch ||
+          (this.scale >= 0.36 && node.deg >= 6);
+        return showAllLabels || isPriority;
+      })
+      .sort((a, b) => {
+        const score = (x: SimNode): number =>
+          (x === focusNode ? 1000 : 0) + (x.id === this.activeNodeId ? 500 : 0) + x.deg;
+        return score(b) - score(a);
+      });
+
+    for (const node of labelCandidates) {
+      const matchesSearch =
+        !this.searchQuery ||
+        node.label.toLowerCase().includes(this.searchQuery) ||
+        node.folder.toLowerCase().includes(this.searchQuery);
+      const dimmed =
+        (Boolean(this.searchQuery) && !matchesSearch) || (Boolean(focusNode) && !neighbors.has(node.id));
+      if (dimmed) continue;
+
+      const textW = Math.min(130, node.label.length * 10 + 12) / this.scale;
+      const textH = 15 / this.scale;
+      const ly = node.y + node.radius + 3 / this.scale;
+      const box = {
+        x1: node.x - textW / 2,
+        y1: ly,
+        x2: node.x + textW / 2,
+        y2: ly + textH
+      };
+
+      const isMustShow = node.id === this.activeNodeId || node === focusNode;
+      if (!isMustShow) {
+        let overlaps = false;
+        for (const prev of placedBoxes) {
+          if (box.x1 < prev.x2 && box.x2 > prev.x1 && box.y1 < prev.y2 && box.y2 > prev.y1) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) continue;
       }
+
+      placedBoxes.push(box);
+      ctx.fillStyle = isDark ? 'rgba(230, 227, 220, 0.92)' : 'rgba(31, 35, 40, 0.9)';
+      ctx.fillText(node.label, node.x, ly);
     }
 
     ctx.globalAlpha = 1;

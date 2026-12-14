@@ -13,9 +13,9 @@ import { AttachmentService } from '../services/AttachmentService';
 import { PdfExportService } from '../services/PdfExportService';
 import { SyncEngine } from '../services/sync/SyncEngine';
 import { FileTreeDrawer } from '../components/FileTreeDrawer';
+import { OutlineDrawer } from '../components/OutlineDrawer';
 import { MarkdownWebView, WebLinkClickPayload } from '../components/MarkdownWebView';
 import { MarkdownEditor } from '../components/MarkdownEditor';
-import { BacklinksSheet } from '../components/BacklinksSheet';
 import { ConflictDialog } from '../components/ConflictDialog';
 import { NameInputDialog } from '../components/FileActionDialogs';
 
@@ -37,8 +37,8 @@ struct Index {
   @State isTabletWidth: boolean = false;
 
   @State tocItems: TocItem[] = [];
-  @State showTocSheet: boolean = false;
-  @State showBacklinksSheet: boolean = false;
+  @State showOutlineDrawer: boolean = false;
+  @State outlineInitialTab: number = 0;
   @State backlinks: LinkEdgeRecord[] = [];
   @State outlinks: LinkEdgeRecord[] = [];
 
@@ -57,24 +57,32 @@ struct Index {
 
   aboutToAppear(): void {
     this.refreshTree();
-    if (!this.activeNotePath) {
-      const notes = VaultManager.getInstance().listMarkdownFiles();
+    this.ensureValidActiveNote();
+  }
+
+  onPageShow(): void {
+    this.refreshTree();
+    this.ensureValidActiveNote();
+  }
+
+  private ensureValidActiveNote(): void {
+    const vault = VaultManager.getInstance();
+    if (!this.activeNotePath || !vault.exists(this.activeNotePath)) {
+      const notes = vault.listMarkdownFiles();
       if (notes.length > 0) {
         this.openNote(notes[0]);
+      } else {
+        this.noteContent = '';
       }
-    } else {
+    } else if (!this.noteContent) {
       this.loadNoteFromDisk(this.activeNotePath);
     }
   }
 
-  // Intercept system back gesture so back closes sheets/file drawer before exiting app
+  // Intercept system back gesture so back closes drawers before exiting app
   onBackPress(): boolean {
-    if (this.showTocSheet) {
-      this.showTocSheet = false;
-      return true;
-    }
-    if (this.showBacklinksSheet) {
-      this.showBacklinksSheet = false;
+    if (this.showOutlineDrawer) {
+      this.setOutlineVisible(false);
       return true;
     }
     if (!this.isTabletWidth && this.showSidebar) {
@@ -91,8 +99,49 @@ struct Index {
 
   private setSidebarVisible(visible: boolean): void {
     animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+      if (visible) {
+        this.showOutlineDrawer = false;
+      }
       this.showSidebar = visible;
     });
+  }
+
+  private setOutlineVisible(visible: boolean, tab: number = 0): void {
+    if (visible) {
+      this.outlineInitialTab = tab;
+      void this.refreshLinksForActiveNote();
+    }
+    animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+      if (visible && !this.isTabletWidth) {
+        this.showSidebar = false;
+      }
+      this.showOutlineDrawer = visible;
+    });
+  }
+
+  private handleReaderSwipe(direction: 'left' | 'right'): void {
+    if (this.isEditMode) {
+      return;
+    }
+    if (direction === 'right') {
+      if (!this.isTabletWidth && !this.showSidebar && !this.showOutlineDrawer) {
+        this.setSidebarVisible(true);
+      }
+    } else if (direction === 'left') {
+      if (!this.showOutlineDrawer && (!this.showSidebar || this.isTabletWidth)) {
+        this.setOutlineVisible(true, 0);
+      }
+    }
+  }
+
+  private scrollToHeading(headingId: string): void {
+    this.setOutlineVisible(false);
+    if (this.webController) {
+      const idJson = JSON.stringify(headingId);
+      void this.webController.runJavaScript(
+        `window.MemoIsleReader && window.MemoIsleReader.scrollToHeading(${idJson})`
+      );
+    }
   }
 
   private onExternalActiveNoteChanged(): void {
@@ -201,6 +250,8 @@ struct Index {
     this.refreshTree();
     if (this.activeNotePath && VaultManager.getInstance().exists(this.activeNotePath)) {
       this.loadNoteFromDisk(this.activeNotePath);
+    } else {
+      this.ensureValidActiveNote();
     }
 
     if (res.errorMessage) {
@@ -412,12 +463,11 @@ struct Index {
     Menu() {
       MenuItem({ content: `文章大纲 (${this.tocItems.length})` })
         .onClick(() => {
-          this.showTocSheet = true;
+          this.setOutlineVisible(true, 0);
         })
       MenuItem({ content: `出链与反链 (${this.backlinks.length}/${this.outlinks.length})` })
         .onClick(() => {
-          void this.refreshLinksForActiveNote();
-          this.showBacklinksSheet = true;
+          this.setOutlineVisible(true, 1);
         })
       MenuItem({ content: '关系图谱' })
         .onClick(() => {
@@ -447,57 +497,21 @@ struct Index {
   }
 
   @Builder
-  TocModalContent() {
-    Column() {
-      Row() {
-        Text('文章大纲')
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.getPalette().textPrimary)
-          .layoutWeight(1)
-        Button('关闭')
-          .type(ButtonType.Capsule)
-          .height(30)
-          .fontSize(12)
-          .fontColor(this.getPalette().textSecondary)
-          .backgroundColor(this.getPalette().surface)
-          .onClick(() => {
-            this.showTocSheet = false;
-          })
-      }
-      .width('100%')
-      .padding({ left: 18, right: 14, top: 14, bottom: 10 })
-
-      Divider().color(this.getPalette().border)
-
-      List() {
-        ForEach(this.tocItems, (item: TocItem) => {
-          ListItem() {
-            Text(item.text)
-              .fontSize(item.level <= 2 ? 15 : 13)
-              .fontWeight(item.level === 1 ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(this.getPalette().textPrimary)
-              .padding({ left: 16 + (item.level - 1) * 14, right: 16, top: 10, bottom: 10 })
-              .width('100%')
-              .onClick(() => {
-                this.showTocSheet = false;
-                if (this.webController) {
-                  const idJson = JSON.stringify(item.id);
-                  void this.webController.runJavaScript(
-                    `window.MemoIsleReader && window.MemoIsleReader.scrollToHeading(${idJson})`
-                  );
-                }
-              })
-          }
-        }, (item: TocItem) => item.id)
-      }
-      .layoutWeight(1)
-      .width('100%')
-    }
-    .width('100%')
-    .height('60%')
-    .backgroundColor(this.getPalette().bg)
-    .borderRadius({ topLeft: 20, topRight: 20 })
+  OutlineDrawerContent() {
+    OutlineDrawer({
+      noteTitle: this.activeNotePath ? PathUtils.stem(this.activeNotePath) : '知屿',
+      tocItems: this.tocItems,
+      backlinks: this.backlinks,
+      outlinks: this.outlinks,
+      initialTab: this.outlineInitialTab,
+      palette: this.getPalette(),
+      onSelectHeading: (headingId: string) => this.scrollToHeading(headingId),
+      onSelectNote: (path: string) => {
+        this.setOutlineVisible(false);
+        this.openNote(path);
+      },
+      onCloseDrawer: () => this.setOutlineVisible(false)
+    })
   }
 
   @Builder
@@ -669,6 +683,7 @@ struct Index {
             onTocReady: (toc: TocItem[]) => {
               this.tocItems = toc;
             },
+            onSwipeGesture: (direction: 'left' | 'right') => this.handleReaderSwipe(direction),
             onControllerReady: (ctrl: webview.WebviewController) => {
               this.webController = ctrl;
             }
@@ -681,21 +696,6 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(this.getPalette().bg)
-    .parallelGesture(
-      PanGesture({ direction: PanDirection.Horizontal, distance: 35 })
-        .onActionEnd((event: GestureEvent) => {
-          // Horizontal swipe in read mode opens full-screen file browser on phone
-          if (
-            !this.isTabletWidth &&
-            !this.isEditMode &&
-            !this.showSidebar &&
-            Math.abs(event.offsetX) > 75 &&
-            Math.abs(event.offsetY) < 55
-          ) {
-            this.setSidebarVisible(true);
-          }
-        })
-    )
   }
 
   build() {
@@ -737,41 +737,32 @@ struct Index {
         .height('100%')
       }
 
-      // Bottom Backlinks Sheet Overlay
-      if (this.showBacklinksSheet) {
-        Column() {
-          Blank().onClick(() => {
-            this.showBacklinksSheet = false;
-          })
-          BacklinksSheet({
-            backlinks: this.backlinks,
-            outlinks: this.outlinks,
-            palette: this.getPalette(),
-            onSelectNote: (path: string) => {
-              this.showBacklinksSheet = false;
-              this.openNote(path);
-            },
-            onClose: () => {
-              this.showBacklinksSheet = false;
+      // Right Full-Screen Outline & Links Drawer (slides from right on phone, 320dp side panel on tablet)
+      if (this.showOutlineDrawer) {
+        if (this.isTabletWidth) {
+          Row() {
+            Blank()
+              .layoutWeight(1)
+              .height('100%')
+              .backgroundColor('#55000000')
+              .onClick(() => this.setOutlineVisible(false))
+            Column() {
+              this.OutlineDrawerContent()
             }
-          })
+            .width(320)
+            .height('100%')
+            .transition(TransitionEffect.move(TransitionEdge.END))
+          }
+          .width('100%')
+          .height('100%')
+        } else {
+          Column() {
+            this.OutlineDrawerContent()
+          }
+          .width('100%')
+          .height('100%')
+          .transition(TransitionEffect.move(TransitionEdge.END))
         }
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#66000000')
-      }
-
-      // Bottom TOC Sheet Overlay
-      if (this.showTocSheet) {
-        Column() {
-          Blank().onClick(() => {
-            this.showTocSheet = false;
-          })
-          this.TocModalContent()
-        }
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#66000000')
       }
     }
     .width('100%')

@@ -310,12 +310,8 @@ export class VaultManager {
     return dirs.concat(files);
   }
 
-  private seedWelcomeNoteIfEmpty(): void {
-    const existing = this.listMarkdownFiles();
-    if (existing.length > 0) {
-      return;
-    }
-    const welcomeContent = [
+  public getDefaultWelcomeContent(): string {
+    return [
       '# 欢迎来到知屿（MemoIsle）',
       '',
       '> [!tip] 开始使用你的纯血鸿蒙知识库',
@@ -337,6 +333,24 @@ export class VaultManager {
       '',
       '点击右上角 **编辑** 可切换源码编辑并体验底部快捷工具栏。'
     ].join('\n');
-    this.writeText('欢迎使用知屿.md', welcomeContent);
+  }
+
+  public isUnmodifiedWelcomeNote(): boolean {
+    if (!this.exists(AppConstants.WELCOME_NOTE_PATH)) {
+      return false;
+    }
+    try {
+      return this.readText(AppConstants.WELCOME_NOTE_PATH) === this.getDefaultWelcomeContent();
+    } catch {
+      return false;
+    }
+  }
+
+  private seedWelcomeNoteIfEmpty(): void {
+    const existing = this.listMarkdownFiles();
+    if (existing.length > 0) {
+      return;
+    }
+    this.writeText(AppConstants.WELCOME_NOTE_PATH, this.getDefaultWelcomeContent());
   }
 }

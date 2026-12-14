@@ -9,6 +9,7 @@ export class AppConstants {
   public static readonly DEFAULT_BRANCH: string = 'main';
   public static readonly DEFAULT_ATTACHMENTS_DIR: string = 'assets';
   public static readonly SYNC_CONCURRENCY: number = 6;
+  public static readonly WELCOME_NOTE_PATH: string = '欢迎使用知屿.md';
 }
 
 export class StorageKeys {

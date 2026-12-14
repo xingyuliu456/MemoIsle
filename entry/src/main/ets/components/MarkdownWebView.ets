@@ -21,15 +21,18 @@ interface WebRenderMessage {
 class ReaderBridgeProxy {
   private onLinkCb: (payload: WebLinkClickPayload) => void;
   private onTocCb: (toc: TocItem[]) => void;
+  private onSwipeCb: (direction: 'left' | 'right') => void;
   private onReadyCb: () => void;
 
   constructor(
     onLinkCb: (payload: WebLinkClickPayload) => void,
     onTocCb: (toc: TocItem[]) => void,
+    onSwipeCb: (direction: 'left' | 'right') => void,
     onReadyCb: () => void
   ) {
     this.onLinkCb = onLinkCb;
     this.onTocCb = onTocCb;
+    this.onSwipeCb = onSwipeCb;
     this.onReadyCb = onReadyCb;
   }
 
@@ -59,6 +62,12 @@ class ReaderBridgeProxy {
     // External URL handling can open system browser if needed
   }
 
+  public onSwipeGesture(direction: string): void {
+    if (direction === 'left' || direction === 'right') {
+      this.onSwipeCb(direction);
+    }
+  }
+
   public onReady(): void {
     this.onReadyCb();
   }
@@ -74,6 +83,7 @@ export struct MarkdownWebView {
   controller: webview.WebviewController = new webview.WebviewController();
   onLinkClick: (payload: WebLinkClickPayload) => void = () => {};
   onTocReady: (toc: TocItem[]) => void = () => {};
+  onSwipeGesture: (direction: 'left' | 'right') => void = () => {};
   onControllerReady: (ctrl: webview.WebviewController) => void = () => {};
 
   private webReady: boolean = false;
@@ -83,6 +93,7 @@ export struct MarkdownWebView {
     this.bridge = new ReaderBridgeProxy(
       (payload: WebLinkClickPayload) => this.onLinkClick(payload),
       (toc: TocItem[]) => this.onTocReady(toc),
+      (direction: 'left' | 'right') => this.onSwipeGesture(direction),
       () => {
         this.webReady = true;
         this.pushRenderToWeb();
@@ -183,7 +194,7 @@ export struct MarkdownWebView {
       .javaScriptProxy({
         object: this.bridge!,
         name: 'memoIsleBridge',
-        methodList: ['onLinkClick', 'onTocReady', 'onRenderDone', 'onExternalLink', 'onReady'],
+        methodList: ['onLinkClick', 'onTocReady', 'onRenderDone', 'onExternalLink', 'onSwipeGesture', 'onReady'],
         controller: this.controller
       })
       .onInterceptRequest((event) => {

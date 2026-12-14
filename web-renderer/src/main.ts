@@ -1,5 +1,4 @@
 import 'katex/dist/katex.min.css';
-import 'highlight.js/styles/github.css';
 import './styles/paper-ink.css';
 import mermaid from 'mermaid';
 import { renderMarkdown, type TocItem } from './markdown/renderer';
@@ -16,6 +15,7 @@ interface NativeBridge {
   onTocReady?: (tocJson: string) => void;
   onRenderDone?: (notePath: string) => void;
   onExternalLink?: (url: string) => void;
+  onSwipeGesture?: (direction: string) => void;
   onReady?: () => void;
 }
 
@@ -163,6 +163,126 @@ function setupInteractions(): void {
   lightbox?.addEventListener('click', () => {
     lightbox.hidden = true;
   });
+
+  setupSwipeGestures(lightbox);
+}
+
+/**
+ * Check whether the touch target sits inside a horizontally scrollable element
+ * (e.g. long code blocks <pre>, wide tables, wide KaTeX display math, or Mermaid diagrams).
+ * When true, horizontal swipes stay strictly for scrolling that element and never trigger side drawers.
+ */
+function isInsideHorizontallyScrollable(target: EventTarget | null): boolean {
+  let cur: HTMLElement | null =
+    target instanceof HTMLElement
+      ? target
+      : target instanceof Node
+      ? target.parentElement
+      : null;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const overflowsX = cur.scrollWidth > cur.clientWidth + 2;
+    if (overflowsX) {
+      const tag = cur.tagName;
+      if (
+        tag === 'PRE' ||
+        cur.classList.contains('mi-table-wrap') ||
+        cur.classList.contains('mi-math-block') ||
+        cur.classList.contains('mi-mermaid-wrap')
+      ) {
+        return true;
+      }
+      const style = window.getComputedStyle(cur);
+      const ox = style.overflowX;
+      if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') {
+        return true;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function setupSwipeGestures(lightbox: HTMLElement | null): void {
+  let startX = 0;
+  let startY = 0;
+  let startTime = 0;
+  let tracking = false;
+  let blockedByScrollable = false;
+
+  document.addEventListener(
+    'touchstart',
+    (ev: TouchEvent) => {
+      if (lightbox && !lightbox.hidden) {
+        tracking = false;
+        return;
+      }
+      if (ev.touches.length !== 1) {
+        tracking = false;
+        return;
+      }
+      // If the user has pinch-zoomed the page, horizontal pan should scroll the page
+      if (window.visualViewport && window.visualViewport.scale > 1.05) {
+        tracking = false;
+        return;
+      }
+      const t = ev.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      startTime = Date.now();
+      blockedByScrollable = isInsideHorizontallyScrollable(ev.target);
+      tracking = !blockedByScrollable;
+    },
+    { passive: true }
+  );
+
+  document.addEventListener(
+    'touchmove',
+    (ev: TouchEvent) => {
+      if (!tracking) return;
+      if (ev.touches.length !== 1) {
+        tracking = false;
+      }
+    },
+    { passive: true }
+  );
+
+  document.addEventListener(
+    'touchcancel',
+    () => {
+      tracking = false;
+      blockedByScrollable = false;
+    },
+    { passive: true }
+  );
+
+  document.addEventListener(
+    'touchend',
+    (ev: TouchEvent) => {
+      if (!tracking || blockedByScrollable) {
+        tracking = false;
+        return;
+      }
+      tracking = false;
+      const t = ev.changedTouches[0];
+      if (!t) return;
+
+      // Do not trigger drawer when user is actively selecting text
+      const sel = window.getSelection();
+      if (sel && sel.toString().length > 0) {
+        return;
+      }
+
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      const dt = Date.now() - startTime;
+
+      if (Math.abs(dx) >= 64 && Math.abs(dy) < 70 && Math.abs(dx) > Math.abs(dy) * 1.6 && dt < 650) {
+        const direction = dx > 0 ? 'right' : 'left';
+        window.memoIsleBridge?.onSwipeGesture?.(direction);
+      }
+    },
+    { passive: true }
+  );
 }
 
 window.MemoIsleReader = {

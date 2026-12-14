@@ -146,7 +146,7 @@ export struct FileTreeDrawer {
             .fontSize(19)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.palette.textPrimary)
-          Text(this.showCloseButton ? '滑动或点击右侧返回当前笔记' : 'MemoIsle 知识库')
+          Text(this.showCloseButton ? '向左滑动或点击右上角关闭返回笔记' : 'MemoIsle 知识库')
             .fontSize(11)
             .fontColor(this.palette.textSecondary)
         }
@@ -276,7 +276,8 @@ export struct FileTreeDrawer {
     .parallelGesture(
       PanGesture({ direction: PanDirection.Horizontal, distance: 35 })
         .onActionEnd((event: GestureEvent) => {
-          if (this.showCloseButton && Math.abs(event.offsetX) > 65 && Math.abs(event.offsetY) < 60) {
+          // Swipe left to dismiss the left-side file browser
+          if (this.showCloseButton && event.offsetX < -65 && Math.abs(event.offsetY) < 60) {
             this.onCloseDrawer();
           }
         })
