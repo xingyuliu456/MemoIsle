@@ -64,42 +64,111 @@ function extractFrontmatter(markdown: string): { frontmatterHtml: string; body: 
   return { frontmatterHtml: html, body };
 }
 
+const LANG_DISPLAY_NAMES: Record<string, string> = {
+  js: 'JavaScript',
+  javascript: 'JavaScript',
+  ts: 'TypeScript',
+  typescript: 'TypeScript',
+  ets: 'ArkTS',
+  arkts: 'ArkTS',
+  java: 'Java',
+  py: 'Python',
+  python: 'Python',
+  cpp: 'C++',
+  'c++': 'C++',
+  cc: 'C++',
+  cxx: 'C++',
+  c: 'C',
+  cs: 'C#',
+  csharp: 'C#',
+  go: 'Go',
+  rs: 'Rust',
+  rust: 'Rust',
+  sh: 'Shell',
+  bash: 'Bash',
+  zsh: 'Shell',
+  shell: 'Shell',
+  ps1: 'PowerShell',
+  powershell: 'PowerShell',
+  json: 'JSON',
+  json5: 'JSON5',
+  yaml: 'YAML',
+  yml: 'YAML',
+  xml: 'XML',
+  html: 'HTML',
+  css: 'CSS',
+  scss: 'SCSS',
+  sql: 'SQL',
+  md: 'Markdown',
+  markdown: 'Markdown',
+  latex: 'LaTeX',
+  tex: 'LaTeX',
+  dockerfile: 'Dockerfile',
+  kotlin: 'Kotlin',
+  swift: 'Swift',
+  dart: 'Dart',
+  php: 'PHP',
+  ruby: 'Ruby',
+  r: 'R',
+  matlab: 'MATLAB',
+  asm: 'Assembly',
+  verilog: 'Verilog'
+};
+
+function formatLangLabel(rawLang: string): string {
+  const key = rawLang.trim().toLowerCase();
+  if (!key) return 'TEXT';
+  return LANG_DISPLAY_NAMES[key] || rawLang.trim().toUpperCase();
+}
+
+const COPY_ICON_SVG =
+  '<svg class="mi-copy-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">' +
+  '<path fill="currentColor" d="M8 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1v-2h1V4h-8v1H8V4Zm-2 4h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Zm0 2v10h8V10H6Z"/>' +
+  '</svg>';
+
 function createMarkdownEngine(): MarkdownIt {
   const md = new MarkdownIt({
     html: true,
     linkify: true,
     typographer: false,
-    breaks: false,
-    highlight(str: string, lang: string): string {
-      const normalized = (lang || '').trim().toLowerCase();
-      if (normalized === 'mermaid') {
-        const escaped = md.utils.escapeHtml(str);
-        return `<div class="mi-mermaid-wrap"><div class="mermaid">${escaped}</div></div>`;
-      }
-      if (normalized && hljs.getLanguage(normalized)) {
-        try {
-          return `<pre class="hljs"><code class="language-${normalized}">${
-            hljs.highlight(str, { language: normalized, ignoreIllegals: true }).value
-          }</code></pre>`;
-        } catch {
-          // fallback
-        }
-      }
-      return `<pre class="hljs"><code>${md.utils.escapeHtml(str)}</code></pre>`;
-    }
+    breaks: false
   });
 
-  // Ensure mermaid fenced block doesn't get double-wrapped in <pre>
-  const defaultFence = md.renderer.rules.fence!;
-  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+  // Custom fenced code block renderer: Mermaid wrap + titled/copyable code block
+  md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx];
-    const info = token.info ? token.info.trim().toLowerCase() : '';
-    if (info === 'mermaid') {
+    const rawInfo = token.info ? token.info.trim() : '';
+    const langToken = rawInfo.split(/\s+/)[0] || '';
+    const normalized = langToken.toLowerCase();
+
+    if (normalized === 'mermaid') {
       return `<div class="mi-mermaid-wrap"><div class="mermaid">${md.utils.escapeHtml(
         token.content
       )}</div></div>\n`;
     }
-    return defaultFence(tokens, idx, options, env, self);
+
+    let highlighted: string;
+    if (normalized && hljs.getLanguage(normalized)) {
+      try {
+        highlighted = hljs.highlight(token.content, { language: normalized, ignoreIllegals: true }).value;
+      } catch {
+        highlighted = md.utils.escapeHtml(token.content);
+      }
+    } else {
+      highlighted = md.utils.escapeHtml(token.content);
+    }
+
+    const langLabel = md.utils.escapeHtml(formatLangLabel(langToken));
+    const langClass = normalized ? ` class="language-${md.utils.escapeHtml(normalized)}"` : '';
+    return (
+      `<div class="mi-code-block">` +
+      `<div class="mi-code-header">` +
+      `<span class="mi-code-lang">${langLabel}</span>` +
+      `<button type="button" class="mi-code-copy" aria-label="复制代码">${COPY_ICON_SVG}<span class="mi-copy-label">复制</span></button>` +
+      `</div>` +
+      `<pre class="hljs"><code${langClass}>${highlighted}</code></pre>` +
+      `</div>\n`
+    );
   };
 
   // Wrap tables for horizontal scrolling on phones

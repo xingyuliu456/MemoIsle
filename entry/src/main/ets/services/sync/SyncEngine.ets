@@ -213,7 +213,10 @@ export class SyncEngine {
         result.deletedLocalCount++;
       }
 
-      if (!pullOnly) {
+      const isReadOnly = AppStorage.get<boolean>(StorageKeys.READ_ONLY_MODE) ?? false;
+      const effectivePullOnly = pullOnly || isReadOnly;
+
+      if (!effectivePullOnly) {
         const totalPush = plan.toPushCreate.length + plan.toPushUpdate.length + plan.toPushDelete.length;
         let donePush = 0;
 
@@ -276,6 +279,10 @@ export class SyncEngine {
           donePush++;
           result.pushedCount++;
         }
+      }
+
+      if (result.deletedLocalCount > 0 || result.pushedCount > 0 || !effectivePullOnly) {
+        vault.pruneEmptyDirs();
       }
 
       this.lastSyncTime = Date.now();

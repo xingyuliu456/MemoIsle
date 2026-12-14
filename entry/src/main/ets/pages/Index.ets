@@ -24,12 +24,15 @@ import { NameInputDialog } from '../components/FileActionDialogs';
 struct Index {
   @StorageProp(StorageKeys.COLOR_MODE) colorMode: number = 0;
   @StorageProp(StorageKeys.THEME_PREF) themePref: ThemePreference = 'system';
+  @StorageProp(StorageKeys.READ_ONLY_MODE) @Watch('onReadOnlyChanged') readOnlyMode: boolean = false;
   @StorageLink(StorageKeys.ACTIVE_NOTE_PATH) @Watch('onExternalActiveNoteChanged') activeNotePath: string = '';
   @StorageLink(StorageKeys.PENDING_SCROLL_HEADING) pendingScrollHeading: string = '';
   @StorageProp(StorageKeys.DIRTY_COUNT) dirtyCount: number = 0;
   @StorageProp(StorageKeys.VAULT_VERSION) @Watch('refreshTree') vaultVersion: number = 0;
 
   @State treeNodes: FileTreeNode[] = [];
+  @State fileCount: number = 0;
+  @State folderCount: number = 0;
   @State allNoteNames: string[] = [];
   @State noteContent: string = '';
   @State isEditMode: boolean = false;
@@ -46,6 +49,7 @@ struct Index {
   @State syncBannerText: string = '';
   @State conflictQueue: ConflictItem[] = [];
 
+  private swipeBlockedByCodeBlock: boolean = false;
   private webController: webview.WebviewController | null = null;
   private saveDebounceTimer: number = -1;
   private conflictDialogCtrl: CustomDialogController | null = null;
@@ -61,8 +65,19 @@ struct Index {
   }
 
   onPageShow(): void {
+    if (this.readOnlyMode && this.isEditMode) {
+      this.flushPendingEdit();
+      this.isEditMode = false;
+    }
     this.refreshTree();
     this.ensureValidActiveNote();
+  }
+
+  private onReadOnlyChanged(): void {
+    if (this.readOnlyMode && this.isEditMode) {
+      this.flushPendingEdit();
+      this.isEditMode = false;
+    }
   }
 
   private ensureValidActiveNote(): void {
@@ -72,6 +87,7 @@ struct Index {
       if (notes.length > 0) {
         this.openNote(notes[0]);
       } else {
+        this.activeNotePath = '';
         this.noteContent = '';
       }
     } else if (!this.noteContent) {
@@ -144,6 +160,16 @@ struct Index {
     }
   }
 
+  private scrollToSearchMatch(query: string, matchIndex: number): void {
+    this.setOutlineVisible(false);
+    if (this.webController) {
+      const qJson = JSON.stringify(query);
+      void this.webController.runJavaScript(
+        `window.MemoIsleReader && window.MemoIsleReader.scrollToSearchMatch(${qJson}, ${matchIndex})`
+      );
+    }
+  }
+
   private onExternalActiveNoteChanged(): void {
     if (this.activeNotePath) {
       this.isEditMode = false;
@@ -157,7 +183,11 @@ struct Index {
   private refreshTree(): void {
     const vault = VaultManager.getInstance();
     const dirtySet = SyncEngine.getInstance().getDirtyPaths();
-    this.treeNodes = vault.buildFileTree(dirtySet, false);
+    const built = vault.buildFileTree(dirtySet, false);
+    const stats = vault.countTreeStats(built);
+    this.treeNodes = built;
+    this.fileCount = stats.fileCount;
+    this.folderCount = stats.folderCount;
     this.allNoteNames = vault.listMarkdownFiles().map((p: string) => PathUtils.stem(p));
   }
 
@@ -198,6 +228,9 @@ struct Index {
   }
 
   private handleContentEdited(newText: string): void {
+    if (this.readOnlyMode) {
+      return;
+    }
     this.noteContent = newText;
     if (this.saveDebounceTimer !== -1) {
       clearTimeout(this.saveDebounceTimer);
@@ -241,8 +274,8 @@ struct Index {
       return;
     }
     this.isSyncing = true;
-    this.syncBannerText = '正在连接 Gitee...';
-    const res = await engine.sync(false, (prog: SyncProgress) => {
+    this.syncBannerText = this.readOnlyMode ? '正在拉取远端更新（只读模式）...' : '正在连接 Gitee...';
+    const res = await engine.sync(this.readOnlyMode, (prog: SyncProgress) => {
       this.syncBannerText = prog.message;
     });
     this.isSyncing = false;
@@ -256,6 +289,11 @@ struct Index {
 
     if (res.errorMessage) {
       promptAction.showToast({ message: res.errorMessage, duration: 3000 });
+    } else if (this.readOnlyMode) {
+      promptAction.showToast({
+        message: `只读拉取完成：更新 ${res.pulledCount} 项`,
+        duration: 2500
+      });
     } else {
       promptAction.showToast({
         message: `同步完成：拉取 ${res.pulledCount}，推送 ${res.pushedCount}`,
@@ -301,6 +339,9 @@ struct Index {
   }
 
   private promptCreateNote(parentFolder: string): void {
+    if (this.readOnlyMode) {
+      return;
+    }
     this.nameDialogCtrl = new CustomDialogController({
       builder: NameInputDialog({
         title: parentFolder ? `在「${parentFolder}」新建笔记` : '新建笔记',
@@ -311,12 +352,17 @@ struct Index {
         onConfirm: (rawName: string) => {
           const clean = rawName.endsWith('.md') ? rawName : `${rawName}.md`;
           const relPath = parentFolder ? `${parentFolder}/${clean}` : clean;
-          VaultManager.getInstance().writeText(relPath, `# ${PathUtils.stem(clean)}\n\n`);
-          SyncEngine.getInstance().markLocalModified(relPath);
-          void IndexService.getInstance().indexNote(relPath);
-          this.refreshTree();
-          this.openNote(relPath);
-          this.isEditMode = true;
+          try {
+            VaultManager.getInstance().writeText(relPath, `# ${PathUtils.stem(clean)}\n\n`);
+            SyncEngine.getInstance().markLocalModified(relPath);
+            void IndexService.getInstance().indexNote(relPath);
+            this.refreshTree();
+            this.openNote(relPath);
+            this.isEditMode = true;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            promptAction.showToast({ message: `创建笔记失败: ${msg}` });
+          }
         }
       }),
       autoCancel: true,
@@ -326,6 +372,9 @@ struct Index {
   }
 
   private promptCreateFolder(parentFolder: string): void {
+    if (this.readOnlyMode) {
+      return;
+    }
     this.nameDialogCtrl = new CustomDialogController({
       builder: NameInputDialog({
         title: parentFolder ? `在「${parentFolder}」新建文件夹` : '新建文件夹',
@@ -335,8 +384,14 @@ struct Index {
         palette: this.getPalette(),
         onConfirm: (folderName: string) => {
           const relPath = parentFolder ? `${parentFolder}/${folderName}` : folderName;
-          VaultManager.getInstance().createFolder(relPath);
-          this.refreshTree();
+          try {
+            VaultManager.getInstance().createFolder(relPath);
+            this.refreshTree();
+            promptAction.showToast({ message: `已创建文件夹「${folderName}」` });
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            promptAction.showToast({ message: `创建文件夹失败: ${msg}` });
+          }
         }
       }),
       autoCancel: true,
@@ -346,6 +401,9 @@ struct Index {
   }
 
   private promptRenameNode(node: FileTreeNode): void {
+    if (this.readOnlyMode) {
+      return;
+    }
     this.nameDialogCtrl = new CustomDialogController({
       builder: NameInputDialog({
         title: '重命名',
@@ -360,7 +418,9 @@ struct Index {
             : (newName.endsWith('.md') ? newName : `${newName}.md`);
           const newRel = parent ? `${parent}/${finalName}` : finalName;
           try {
-            VaultManager.getInstance().renamePath(node.path, newRel);
+            const vault = VaultManager.getInstance();
+            const oldChildFiles = node.isDirectory ? vault.listFilesUnder(node.path) : [];
+            vault.renamePath(node.path, newRel);
             if (!node.isDirectory) {
               SyncEngine.getInstance().markLocalDeleted(node.path);
               SyncEngine.getInstance().markLocalModified(newRel);
@@ -368,6 +428,21 @@ struct Index {
               void IndexService.getInstance().indexNote(newRel);
               if (this.activeNotePath === node.path) {
                 this.activeNotePath = newRel;
+              }
+            } else {
+              const prefix = `${node.path}/`;
+              for (let i = 0; i < oldChildFiles.length; i++) {
+                const oldP = oldChildFiles[i];
+                const newP = oldP.startsWith(prefix) ? `${newRel}/${oldP.slice(prefix.length)}` : oldP;
+                SyncEngine.getInstance().markLocalDeleted(oldP);
+                SyncEngine.getInstance().markLocalModified(newP);
+                void IndexService.getInstance().removeNoteFromIndex(oldP);
+                if (PathUtils.isMarkdownFile(newP)) {
+                  void IndexService.getInstance().indexNote(newP);
+                }
+              }
+              if (this.activeNotePath.startsWith(prefix)) {
+                this.activeNotePath = `${newRel}/${this.activeNotePath.slice(prefix.length)}`;
               }
             }
             this.refreshTree();
@@ -384,9 +459,14 @@ struct Index {
   }
 
   private confirmDeleteNode(node: FileTreeNode): void {
+    if (this.readOnlyMode) {
+      return;
+    }
     AlertDialog.show({
       title: '确认删除',
-      message: `确定删除「${node.name}」吗？删除将在下次同步时同步至远端。`,
+      message: node.isDirectory
+        ? `确定删除文件夹「${node.name}」及其全部内容吗？删除将立即生效并在下次同步时同步至远端。`
+        : `确定删除「${node.name}」吗？删除将立即生效并在下次同步时同步至远端。`,
       primaryButton: {
         value: '取消',
         action: () => {}
@@ -396,8 +476,23 @@ struct Index {
         fontColor: this.getPalette().danger,
         action: () => {
           try {
-            VaultManager.getInstance().deletePath(node.path);
-            if (!node.isDirectory) {
+            const vault = VaultManager.getInstance();
+            if (node.isDirectory) {
+              const nestedFiles = vault.listFilesUnder(node.path);
+              for (let i = 0; i < nestedFiles.length; i++) {
+                const fp = nestedFiles[i];
+                SyncEngine.getInstance().markLocalDeleted(fp);
+                if (PathUtils.isMarkdownFile(fp)) {
+                  void IndexService.getInstance().removeNoteFromIndex(fp);
+                }
+              }
+              vault.deletePath(node.path);
+              if (this.activeNotePath === node.path || this.activeNotePath.startsWith(`${node.path}/`)) {
+                this.activeNotePath = '';
+                this.noteContent = '';
+              }
+            } else {
+              vault.deletePath(node.path);
               SyncEngine.getInstance().markLocalDeleted(node.path);
               void IndexService.getInstance().removeNoteFromIndex(node.path);
               if (this.activeNotePath === node.path) {
@@ -406,6 +501,8 @@ struct Index {
               }
             }
             this.refreshTree();
+            this.ensureValidActiveNote();
+            promptAction.showToast({ message: `已删除「${node.name}」` });
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             promptAction.showToast({ message: `删除失败: ${msg}` });
@@ -481,7 +578,7 @@ struct Index {
         .onClick(() => {
           void this.exportCurrentNoteToPdf(true);
         })
-      MenuItem({ content: '立即同步仓库' })
+      MenuItem({ content: this.readOnlyMode ? '拉取远端更新' : '立即同步仓库' })
         .onClick(() => {
           void this.triggerSync();
         })
@@ -497,57 +594,9 @@ struct Index {
   }
 
   @Builder
-  OutlineDrawerContent() {
-    OutlineDrawer({
-      noteTitle: this.activeNotePath ? PathUtils.stem(this.activeNotePath) : '知屿',
-      tocItems: this.tocItems,
-      backlinks: this.backlinks,
-      outlinks: this.outlinks,
-      initialTab: this.outlineInitialTab,
-      palette: this.getPalette(),
-      onSelectHeading: (headingId: string) => this.scrollToHeading(headingId),
-      onSelectNote: (path: string) => {
-        this.setOutlineVisible(false);
-        this.openNote(path);
-      },
-      onCloseDrawer: () => this.setOutlineVisible(false)
-    })
-  }
-
-  @Builder
-  FileDrawerContent(showClose: boolean) {
-    FileTreeDrawer({
-      nodes: this.treeNodes,
-      activePath: this.activeNotePath,
-      palette: this.getPalette(),
-      dirtyCount: this.dirtyCount,
-      isSyncing: this.isSyncing,
-      showCloseButton: showClose,
-      onSelectNote: (path: string) => this.openNote(path),
-      onCloseDrawer: () => this.setSidebarVisible(false),
-      onCreateNote: (folder: string) => this.promptCreateNote(folder),
-      onCreateFolder: (folder: string) => this.promptCreateFolder(folder),
-      onRenameNode: (node: FileTreeNode) => this.promptRenameNode(node),
-      onDeleteNode: (node: FileTreeNode) => this.confirmDeleteNode(node),
-      onTriggerSync: () => {
-        void this.triggerSync();
-      },
-      onOpenSearch: () => {
-        void router.pushUrl({ url: 'pages/SearchPage' });
-      },
-      onOpenGraph: () => {
-        void router.pushUrl({ url: 'pages/GraphPage' });
-      },
-      onOpenSettings: () => {
-        void router.pushUrl({ url: 'pages/SettingsPage' });
-      }
-    })
-  }
-
-  @Builder
   MainWorkspacePane() {
     Column() {
-      // Top Navigation Bar (Obsidian-inspired clean icon rhythm)
+      // Top Navigation Bar with subtle HarmonyOS translucent glass material
       Row({ space: 6 }) {
         // Left: Open full-screen file browser
         Button({ type: ButtonType.Circle }) {
@@ -582,9 +631,9 @@ struct Index {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        // Right 1: Search icon
+        // Right 1: Quick Outline / Single-File Search button
         Button({ type: ButtonType.Circle }) {
-          Image($r('app.media.ic_search'))
+          Image($r('app.media.ic_outline'))
             .width(19)
             .height(19)
             .fillColor(this.getPalette().textPrimary)
@@ -593,11 +642,11 @@ struct Index {
         .height(36)
         .backgroundColor(Color.Transparent)
         .onClick(() => {
-          void router.pushUrl({ url: 'pages/SearchPage' });
+          this.setOutlineVisible(true, 0);
         })
 
-        // Right 2: Book / Pen icon toggle (Read <-> Edit)
-        if (this.activeNotePath) {
+        // Right 2: Book / Pen icon toggle (hidden in Read-Only Lock Mode)
+        if (this.activeNotePath && !this.readOnlyMode) {
           Button({ type: ButtonType.Circle }) {
             Image(this.isEditMode ? $r('app.media.ic_read_book') : $r('app.media.ic_edit_pen'))
               .width(19)
@@ -630,7 +679,8 @@ struct Index {
       .width('100%')
       .height(54)
       .padding({ left: 8, right: 8 })
-      .backgroundColor(this.getPalette().bg)
+      .backgroundColor(this.getPalette().isDark ? '#E616181A' : '#E6FAF8F5')
+      .backgroundBlurStyle(BlurStyle.Thin)
 
       Divider().color(this.getPalette().border)
 
@@ -652,7 +702,7 @@ struct Index {
 
       // Main Content Viewport
       Stack() {
-        if (this.isEditMode) {
+        if (this.isEditMode && !this.readOnlyMode) {
           MarkdownEditor({
             content: $noteContent,
             palette: this.getPalette(),
@@ -683,7 +733,9 @@ struct Index {
             onTocReady: (toc: TocItem[]) => {
               this.tocItems = toc;
             },
-            onSwipeGesture: (direction: 'left' | 'right') => this.handleReaderSwipe(direction),
+            onSwipeBlockedChange: (blocked: boolean) => {
+              this.swipeBlockedByCodeBlock = blocked;
+            },
             onControllerReady: (ctrl: webview.WebviewController) => {
               this.webController = ctrl;
             }
@@ -696,16 +748,62 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(this.getPalette().bg)
+    .parallelGesture(
+      PanGesture({ direction: PanDirection.Horizontal, distance: 25 })
+        .onActionEnd((event: GestureEvent) => {
+          // Swipe right -> Left File Tree; Swipe left -> Right Outline Drawer
+          // Blocked ONLY when touch started inside a horizontally overflowing <pre> code block
+          if (this.isEditMode || this.swipeBlockedByCodeBlock) {
+            return;
+          }
+          if (Math.abs(event.offsetX) > 55 && Math.abs(event.offsetX) > Math.abs(event.offsetY) * 1.35) {
+            if (event.offsetX > 0) {
+              this.handleReaderSwipe('right');
+            } else {
+              this.handleReaderSwipe('left');
+            }
+          }
+        })
+    )
   }
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       if (this.isTabletWidth) {
-        // Tablet Split Layout
+        // Tablet Split Layout (FileTreeDrawer mounted directly for immediate reactivity)
         Row() {
           if (this.showSidebar) {
             Column() {
-              this.FileDrawerContent(false)
+              FileTreeDrawer({
+                nodes: this.treeNodes,
+                treeVersion: this.vaultVersion,
+                activePath: this.activeNotePath,
+                palette: this.getPalette(),
+                dirtyCount: this.dirtyCount,
+                isSyncing: this.isSyncing,
+                showCloseButton: false,
+                readOnlyMode: this.readOnlyMode,
+                fileCount: this.fileCount,
+                folderCount: this.folderCount,
+                onSelectNote: (path: string) => this.openNote(path),
+                onCloseDrawer: () => this.setSidebarVisible(false),
+                onCreateNote: (folder: string) => this.promptCreateNote(folder),
+                onCreateFolder: (folder: string) => this.promptCreateFolder(folder),
+                onRenameNode: (node: FileTreeNode) => this.promptRenameNode(node),
+                onDeleteNode: (node: FileTreeNode) => this.confirmDeleteNode(node),
+                onTriggerSync: () => {
+                  void this.triggerSync();
+                },
+                onOpenSearch: () => {
+                  void router.pushUrl({ url: 'pages/SearchPage' });
+                },
+                onOpenGraph: () => {
+                  void router.pushUrl({ url: 'pages/GraphPage' });
+                },
+                onOpenSettings: () => {
+                  void router.pushUrl({ url: 'pages/SettingsPage' });
+                }
+              })
             }
             .width(300)
             .height('100%')
@@ -720,13 +818,42 @@ struct Index {
         .width('100%')
         .height('100%')
       } else {
-        // Phone Full-Screen Stack Layout (No awkward half-peek!)
+        // Phone Full-Screen Stack Layout (Mounted directly so tree mutations reflect instantaneously)
         Stack() {
           this.MainWorkspacePane()
 
           if (this.showSidebar) {
             Column() {
-              this.FileDrawerContent(true)
+              FileTreeDrawer({
+                nodes: this.treeNodes,
+                treeVersion: this.vaultVersion,
+                activePath: this.activeNotePath,
+                palette: this.getPalette(),
+                dirtyCount: this.dirtyCount,
+                isSyncing: this.isSyncing,
+                showCloseButton: true,
+                readOnlyMode: this.readOnlyMode,
+                fileCount: this.fileCount,
+                folderCount: this.folderCount,
+                onSelectNote: (path: string) => this.openNote(path),
+                onCloseDrawer: () => this.setSidebarVisible(false),
+                onCreateNote: (folder: string) => this.promptCreateNote(folder),
+                onCreateFolder: (folder: string) => this.promptCreateFolder(folder),
+                onRenameNode: (node: FileTreeNode) => this.promptRenameNode(node),
+                onDeleteNode: (node: FileTreeNode) => this.confirmDeleteNode(node),
+                onTriggerSync: () => {
+                  void this.triggerSync();
+                },
+                onOpenSearch: () => {
+                  void router.pushUrl({ url: 'pages/SearchPage' });
+                },
+                onOpenGraph: () => {
+                  void router.pushUrl({ url: 'pages/GraphPage' });
+                },
+                onOpenSettings: () => {
+                  void router.pushUrl({ url: 'pages/SettingsPage' });
+                }
+              })
             }
             .width('100%')
             .height('100%')
@@ -737,7 +864,7 @@ struct Index {
         .height('100%')
       }
 
-      // Right Full-Screen Outline & Links Drawer (slides from right on phone, 320dp side panel on tablet)
+      // Right Full-Screen Outline & Single-File Search Drawer
       if (this.showOutlineDrawer) {
         if (this.isTabletWidth) {
           Row() {
@@ -747,7 +874,22 @@ struct Index {
               .backgroundColor('#55000000')
               .onClick(() => this.setOutlineVisible(false))
             Column() {
-              this.OutlineDrawerContent()
+              OutlineDrawer({
+                noteTitle: this.activeNotePath ? PathUtils.stem(this.activeNotePath) : '知屿',
+                noteContent: this.noteContent,
+                tocItems: this.tocItems,
+                backlinks: this.backlinks,
+                outlinks: this.outlinks,
+                initialTab: this.outlineInitialTab,
+                palette: this.getPalette(),
+                onSelectHeading: (headingId: string) => this.scrollToHeading(headingId),
+                onSelectSearchMatch: (q: string, idx: number) => this.scrollToSearchMatch(q, idx),
+                onSelectNote: (path: string) => {
+                  this.setOutlineVisible(false);
+                  this.openNote(path);
+                },
+                onCloseDrawer: () => this.setOutlineVisible(false)
+              })
             }
             .width(320)
             .height('100%')
@@ -757,7 +899,22 @@ struct Index {
           .height('100%')
         } else {
           Column() {
-            this.OutlineDrawerContent()
+            OutlineDrawer({
+              noteTitle: this.activeNotePath ? PathUtils.stem(this.activeNotePath) : '知屿',
+              noteContent: this.noteContent,
+              tocItems: this.tocItems,
+              backlinks: this.backlinks,
+              outlinks: this.outlinks,
+              initialTab: this.outlineInitialTab,
+              palette: this.getPalette(),
+              onSelectHeading: (headingId: string) => this.scrollToHeading(headingId),
+              onSelectSearchMatch: (q: string, idx: number) => this.scrollToSearchMatch(q, idx),
+              onSelectNote: (path: string) => {
+                this.setOutlineVisible(false);
+                this.openNote(path);
+              },
+              onCloseDrawer: () => this.setOutlineVisible(false)
+            })
           }
           .width('100%')
           .height('100%')

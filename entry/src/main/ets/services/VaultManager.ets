@@ -6,6 +6,11 @@ import { PathUtils } from '../common/PathUtils';
 import { FileTreeNode, UnusedAttachment } from '../models/VaultModels';
 import { LinkParser } from './LinkParser';
 
+export interface VaultStats {
+  fileCount: number;
+  folderCount: number;
+}
+
 export class VaultManager {
   private static instance: VaultManager | null = null;
   private filesDir: string = '';
@@ -132,6 +137,26 @@ export class VaultManager {
     this.bumpVaultVersion();
   }
 
+  public listFilesUnder(relDir: string): string[] {
+    const norm = PathUtils.normalize(relDir);
+    if (!norm || !this.exists(norm)) {
+      return [];
+    }
+    const abs = this.toAbsolutePath(norm);
+    const out: string[] = [];
+    try {
+      const stat = fileIo.statSync(abs);
+      if (stat.isDirectory()) {
+        this.walkFiles(abs, norm, true, out);
+      } else {
+        out.push(norm);
+      }
+    } catch {
+      // Ignore unreadable path
+    }
+    return out;
+  }
+
   public deletePath(relPath: string): void {
     const absPath = this.toAbsolutePath(relPath);
     if (!this.exists(relPath)) {
@@ -139,11 +164,106 @@ export class VaultManager {
     }
     const stat = fileIo.statSync(absPath);
     if (stat.isDirectory()) {
-      fileIo.rmdirSync(absPath);
+      this.deleteDirRecursive(absPath);
     } else {
       fileIo.unlinkSync(absPath);
     }
     this.bumpVaultVersion();
+  }
+
+  private deleteDirRecursive(absDir: string): void {
+    let entries: string[] = [];
+    try {
+      entries = fileIo.listFileSync(absDir);
+    } catch {
+      entries = [];
+    }
+    for (let i = 0; i < entries.length; i++) {
+      const childAbs = `${absDir}/${entries[i]}`;
+      try {
+        const stat = fileIo.statSync(childAbs);
+        if (stat.isDirectory()) {
+          this.deleteDirRecursive(childAbs);
+        } else {
+          fileIo.unlinkSync(childAbs);
+        }
+      } catch {
+        // Ignore already-removed entries
+      }
+    }
+    try {
+      fileIo.rmdirSync(absDir);
+    } catch {
+      // Ignore if already removed
+    }
+  }
+
+  public pruneEmptyDirs(): number {
+    const removed = this.pruneEmptyDirsInternal(this.vaultRoot, true);
+    if (removed > 0) {
+      this.bumpVaultVersion();
+    }
+    return removed;
+  }
+
+  private pruneEmptyDirsInternal(absDir: string, isRoot: boolean): number {
+    let entries: string[] = [];
+    try {
+      entries = fileIo.listFileSync(absDir);
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    let remainingCount = 0;
+
+    for (let i = 0; i < entries.length; i++) {
+      const name = entries[i];
+      if (name.startsWith('.')) {
+        remainingCount++;
+        continue;
+      }
+      const childAbs = `${absDir}/${name}`;
+      try {
+        const stat = fileIo.statSync(childAbs);
+        if (stat.isDirectory()) {
+          removed += this.pruneEmptyDirsInternal(childAbs, false);
+          if (fileIo.accessSync(childAbs)) {
+            remainingCount++;
+          }
+        } else {
+          remainingCount++;
+        }
+      } catch {
+        // Skip broken entry
+      }
+    }
+
+    if (!isRoot && remainingCount === 0) {
+      try {
+        fileIo.rmdirSync(absDir);
+        removed++;
+      } catch {
+        // Ignore
+      }
+    }
+    return removed;
+  }
+
+  public countTreeStats(nodes: FileTreeNode[]): VaultStats {
+    let fileCount = 0;
+    let folderCount = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.isDirectory) {
+        folderCount++;
+        const sub = this.countTreeStats(n.children);
+        fileCount += sub.fileCount;
+        folderCount += sub.folderCount;
+      } else {
+        fileCount++;
+      }
+    }
+    return { fileCount, folderCount };
   }
 
   public getFileMtime(relPath: string): number {

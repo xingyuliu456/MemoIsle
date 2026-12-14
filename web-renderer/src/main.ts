@@ -15,7 +15,8 @@ interface NativeBridge {
   onTocReady?: (tocJson: string) => void;
   onRenderDone?: (notePath: string) => void;
   onExternalLink?: (url: string) => void;
-  onSwipeGesture?: (direction: string) => void;
+  onCopyText?: (text: string) => void;
+  setSwipeBlocked?: (blocked: boolean) => void;
   onReady?: () => void;
 }
 
@@ -26,6 +27,7 @@ declare global {
       renderNote: (payload: RenderPayload | string) => Promise<void>;
       setTheme: (theme: 'light' | 'dark') => void;
       scrollToHeading: (headingId: string) => void;
+      scrollToSearchMatch: (query: string, matchIndex?: number) => void;
       prepareForPrint: (lightMode: boolean) => void;
       restoreAfterPrint: () => void;
     };
@@ -113,6 +115,76 @@ async function renderNote(raw: RenderPayload | string): Promise<void> {
   window.memoIsleBridge?.onRenderDone?.(payload.notePath || '');
 }
 
+function clearSearchHighlights(): void {
+  const marks = document.querySelectorAll('mark.mi-search-hit');
+  marks.forEach((mark) => {
+    const parent = mark.parentNode;
+    if (parent) {
+      parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+      parent.normalize();
+    }
+  });
+}
+
+function scrollToSearchMatch(query: string, matchIndex: number = 0): void {
+  clearSearchHighlights();
+  const clean = (query || '').trim();
+  if (!clean) return;
+  const root = document.getElementById('note-root');
+  if (!root) return;
+
+  const lowerQ = clean.toLowerCase();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let seen = 0;
+  let targetNode: Text | null = null;
+  let targetOffset = -1;
+
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const parentEl = node.parentElement;
+    if (!parentEl || parentEl.closest('.mi-code-header')) continue;
+    const text = node.data || '';
+    const lowerText = text.toLowerCase();
+    let searchFrom = 0;
+    while (searchFrom < lowerText.length) {
+      const pos = lowerText.indexOf(lowerQ, searchFrom);
+      if (pos === -1) break;
+      if (seen === matchIndex) {
+        targetNode = node;
+        targetOffset = pos;
+        break;
+      }
+      seen++;
+      searchFrom = pos + lowerQ.length;
+    }
+    if (targetNode) break;
+  }
+
+  if (targetNode && targetOffset >= 0) {
+    try {
+      const range = document.createRange();
+      range.setStart(targetNode, targetOffset);
+      range.setEnd(targetNode, targetOffset + clean.length);
+      const mark = document.createElement('mark');
+      mark.className = 'mi-search-hit';
+      range.surroundContents(mark);
+      mark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch {
+      targetNode.parentElement?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+}
+
+const CHECK_ICON_SVG =
+  '<svg class="mi-copy-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">' +
+  '<path fill="currentColor" d="M9.55 18.2 4.3 12.95a1 1 0 1 1 1.4-1.42l3.85 3.84 8.75-8.75a1 1 0 1 1 1.4 1.42L9.55 18.2Z"/>' +
+  '</svg>';
+
+const COPY_BTN_ICON_SVG =
+  '<svg class="mi-copy-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">' +
+  '<path fill="currentColor" d="M8 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1v-2h1V4h-8v1H8V4Zm-2 4h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Zm0 2v10h8V10H6Z"/>' +
+  '</svg>';
+
 function setupInteractions(): void {
   const root = document.getElementById('note-root');
   const lightbox = document.getElementById('image-lightbox');
@@ -121,6 +193,28 @@ function setupInteractions(): void {
   root?.addEventListener('click', (ev) => {
     const targetEl = ev.target as HTMLElement | null;
     if (!targetEl) return;
+
+    // Code block copy button
+    const copyBtn = targetEl.closest('.mi-code-copy') as HTMLButtonElement | null;
+    if (copyBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const block = copyBtn.closest('.mi-code-block');
+      const codeEl = block?.querySelector('pre code');
+      const rawCode = codeEl?.textContent ?? '';
+      if (window.memoIsleBridge?.onCopyText) {
+        window.memoIsleBridge.onCopyText(rawCode);
+      } else if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(rawCode);
+      }
+      copyBtn.classList.add('copied');
+      copyBtn.innerHTML = `${CHECK_ICON_SVG}<span class="mi-copy-label">已复制</span>`;
+      window.setTimeout(() => {
+        copyBtn.classList.remove('copied');
+        copyBtn.innerHTML = `${COPY_BTN_ICON_SVG}<span class="mi-copy-label">复制</span>`;
+      }, 1800);
+      return;
+    }
 
     // Image tap -> open lightbox
     if (targetEl.tagName === 'IMG') {
@@ -164,15 +258,15 @@ function setupInteractions(): void {
     lightbox.hidden = true;
   });
 
-  setupSwipeGestures(lightbox);
+  setupCodeBlockTouchGuard();
 }
 
 /**
- * Check whether the touch target sits inside a horizontally scrollable element
- * (e.g. long code blocks <pre>, wide tables, wide KaTeX display math, or Mermaid diagrams).
- * When true, horizontal swipes stay strictly for scrolling that element and never trigger side drawers.
+ * Only block global left/right drawer swipes when the touch starts inside a
+ * horizontally overflowing <pre> code block. All other elements (prose, tables,
+ * callouts, headings, blank area) stay 100% swipeable via native ArkUI PanGesture.
  */
-function isInsideHorizontallyScrollable(target: EventTarget | null): boolean {
+function isInsideOverflowingCodeBlock(target: EventTarget | null): boolean {
   let cur: HTMLElement | null =
     target instanceof HTMLElement
       ? target
@@ -180,109 +274,42 @@ function isInsideHorizontallyScrollable(target: EventTarget | null): boolean {
       ? target.parentElement
       : null;
   while (cur && cur !== document.body && cur !== document.documentElement) {
-    const overflowsX = cur.scrollWidth > cur.clientWidth + 2;
-    if (overflowsX) {
-      const tag = cur.tagName;
-      if (
-        tag === 'PRE' ||
-        cur.classList.contains('mi-table-wrap') ||
-        cur.classList.contains('mi-math-block') ||
-        cur.classList.contains('mi-mermaid-wrap')
-      ) {
-        return true;
-      }
-      const style = window.getComputedStyle(cur);
-      const ox = style.overflowX;
-      if (ox === 'auto' || ox === 'scroll' || ox === 'overlay') {
-        return true;
-      }
+    if (cur.tagName === 'PRE') {
+      return cur.scrollWidth > cur.clientWidth + 2;
     }
     cur = cur.parentElement;
   }
   return false;
 }
 
-function setupSwipeGestures(lightbox: HTMLElement | null): void {
-  let startX = 0;
-  let startY = 0;
-  let startTime = 0;
-  let tracking = false;
-  let blockedByScrollable = false;
+function setupCodeBlockTouchGuard(): void {
+  let releaseTimer: number | null = null;
 
   document.addEventListener(
     'touchstart',
     (ev: TouchEvent) => {
-      if (lightbox && !lightbox.hidden) {
-        tracking = false;
-        return;
+      if (releaseTimer !== null) {
+        window.clearTimeout(releaseTimer);
+        releaseTimer = null;
       }
-      if (ev.touches.length !== 1) {
-        tracking = false;
-        return;
-      }
-      // If the user has pinch-zoomed the page, horizontal pan should scroll the page
-      if (window.visualViewport && window.visualViewport.scale > 1.05) {
-        tracking = false;
-        return;
-      }
-      const t = ev.touches[0];
-      startX = t.clientX;
-      startY = t.clientY;
-      startTime = Date.now();
-      blockedByScrollable = isInsideHorizontallyScrollable(ev.target);
-      tracking = !blockedByScrollable;
+      const blocked = isInsideOverflowingCodeBlock(ev.target);
+      window.memoIsleBridge?.setSwipeBlocked?.(blocked);
     },
-    { passive: true }
+    { passive: true, capture: true }
   );
 
-  document.addEventListener(
-    'touchmove',
-    (ev: TouchEvent) => {
-      if (!tracking) return;
-      if (ev.touches.length !== 1) {
-        tracking = false;
-      }
-    },
-    { passive: true }
-  );
+  const scheduleRelease = () => {
+    if (releaseTimer !== null) {
+      window.clearTimeout(releaseTimer);
+    }
+    releaseTimer = window.setTimeout(() => {
+      releaseTimer = null;
+      window.memoIsleBridge?.setSwipeBlocked?.(false);
+    }, 180);
+  };
 
-  document.addEventListener(
-    'touchcancel',
-    () => {
-      tracking = false;
-      blockedByScrollable = false;
-    },
-    { passive: true }
-  );
-
-  document.addEventListener(
-    'touchend',
-    (ev: TouchEvent) => {
-      if (!tracking || blockedByScrollable) {
-        tracking = false;
-        return;
-      }
-      tracking = false;
-      const t = ev.changedTouches[0];
-      if (!t) return;
-
-      // Do not trigger drawer when user is actively selecting text
-      const sel = window.getSelection();
-      if (sel && sel.toString().length > 0) {
-        return;
-      }
-
-      const dx = t.clientX - startX;
-      const dy = t.clientY - startY;
-      const dt = Date.now() - startTime;
-
-      if (Math.abs(dx) >= 64 && Math.abs(dy) < 70 && Math.abs(dx) > Math.abs(dy) * 1.6 && dt < 650) {
-        const direction = dx > 0 ? 'right' : 'left';
-        window.memoIsleBridge?.onSwipeGesture?.(direction);
-      }
-    },
-    { passive: true }
-  );
+  document.addEventListener('touchend', scheduleRelease, { passive: true, capture: true });
+  document.addEventListener('touchcancel', scheduleRelease, { passive: true, capture: true });
 }
 
 window.MemoIsleReader = {
@@ -295,6 +322,7 @@ window.MemoIsleReader = {
     }
   },
   scrollToHeading: scrollToHeadingByIdOrText,
+  scrollToSearchMatch,
   prepareForPrint(lightMode: boolean) {
     if (lightMode && currentTheme === 'dark') {
       savedThemeBeforePrint = currentTheme;

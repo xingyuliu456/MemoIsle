@@ -5,6 +5,7 @@ import { UnusedAttachment } from '../models/VaultModels';
 import { VaultManager } from '../services/VaultManager';
 import { IndexService } from '../services/IndexService';
 import { SyncEngine } from '../services/sync/SyncEngine';
+import { AppPrefsService } from '../services/AppPrefsService';
 
 interface ThemeOption {
   key: ThemePreference;
@@ -22,6 +23,7 @@ const THEME_OPTIONS: ThemeOption[] = [
 struct SettingsPage {
   @StorageProp(StorageKeys.COLOR_MODE) colorMode: number = 0;
   @StorageLink(StorageKeys.THEME_PREF) themePref: ThemePreference = 'system';
+  @StorageLink(StorageKeys.READ_ONLY_MODE) readOnlyMode: boolean = false;
   @StorageProp(StorageKeys.LAST_SYNC_TIME) lastSyncTime: number = 0;
   @StorageProp(StorageKeys.DIRTY_COUNT) dirtyCount: number = 0;
 
@@ -136,10 +138,38 @@ struct SettingsPage {
                     )
                     .onClick(() => {
                       this.themePref = opt.key;
+                      void AppPrefsService.setThemePref(opt.key);
                     })
                 },
                 (opt: ThemeOption) => opt.key
               )
+            }
+            .width('100%')
+
+            Divider().color(this.getPalette().border).margin({ top: 4, bottom: 2 })
+
+            Row({ space: 10 }) {
+              Column({ space: 3 }) {
+                Text('只读防误改模式（禁止编辑与推送）')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.getPalette().textPrimary)
+                Text('开启后隐藏所有编辑、新建、删除入口，同步时仅拉取远端不推送')
+                  .fontSize(12)
+                  .fontColor(this.getPalette().textSecondary)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+
+              Toggle({ type: ToggleType.Switch, isOn: this.readOnlyMode })
+                .selectedColor(this.getPalette().accent)
+                .onChange((isOn: boolean) => {
+                  this.readOnlyMode = isOn;
+                  void AppPrefsService.setReadOnlyMode(isOn);
+                  promptAction.showToast({
+                    message: isOn ? '已开启只读防误改模式' : '已恢复编辑与推送权限'
+                  });
+                })
             }
             .width('100%')
           }
@@ -274,19 +304,21 @@ struct SettingsPage {
                       .alignItems(HorizontalAlign.Start)
                       .layoutWeight(1)
 
-                      Button('删除')
-                        .type(ButtonType.Capsule)
-                        .height(28)
-                        .fontSize(11)
-                        .fontColor(this.getPalette().danger)
-                        .backgroundColor(this.getPalette().surfaceElevated)
-                        .onClick(() => {
-                          VaultManager.getInstance().deletePath(item.path);
-                          SyncEngine.getInstance().markLocalDeleted(item.path);
-                          this.unusedItems = this.unusedItems.filter(
-                            (x: UnusedAttachment) => x.path !== item.path
-                          );
-                        })
+                      if (!this.readOnlyMode) {
+                        Button('删除')
+                          .type(ButtonType.Capsule)
+                          .height(28)
+                          .fontSize(11)
+                          .fontColor(this.getPalette().danger)
+                          .backgroundColor(this.getPalette().surfaceElevated)
+                          .onClick(() => {
+                            VaultManager.getInstance().deletePath(item.path);
+                            SyncEngine.getInstance().markLocalDeleted(item.path);
+                            this.unusedItems = this.unusedItems.filter(
+                              (x: UnusedAttachment) => x.path !== item.path
+                            );
+                          })
+                      }
                     }
                     .width('100%')
                     .padding({ top: 4, bottom: 4 })
@@ -305,7 +337,7 @@ struct SettingsPage {
           // Group 4: About
           this.SectionTitle('关于')
           Column({ space: 4 }) {
-            Text('知屿（MemoIsle）v1.0.1')
+            Text('知屿（MemoIsle）v1.0.2')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)
