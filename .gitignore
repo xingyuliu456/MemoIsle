@@ -1,0 +1,27 @@
+# HarmonyOS / DevEco Studio
+.hvigor/
+.idea/
+.sign/
+oh_modules/
+entry/oh_modules/
+build/
+entry/build/
+local.properties
+*.hap
+*.app
+*.hsp
+*.har
+
+# Node / web-renderer
+web-renderer/node_modules/
+web-renderer/dist/
+web-renderer/.tmp/
+entry/src/main/resources/rawfile/renderer/
+
+# Secrets & OS
+*.p12
+*.cer
+*.csr
+*.p7b
+.DS_Store
+Thumbs.db

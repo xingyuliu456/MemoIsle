@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FAF8F5"/>
+      <stop offset="100%" stop-color="#EAE4D7"/>
+    </linearGradient>
+    <linearGradient id="isle" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2E6F6D"/>
+      <stop offset="100%" stop-color="#1E4D4B"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <!-- Calm water wave -->
+  <path d="M18 94 Q40 84 64 94 T110 94" fill="none" stroke="#2E6F6D" stroke-opacity="0.28" stroke-width="4" stroke-linecap="round"/>
+  <path d="M26 105 Q46 98 64 105 T102 105" fill="none" stroke="#2E6F6D" stroke-opacity="0.18" stroke-width="3" stroke-linecap="round"/>
+  <!-- Stylized open book / island silhouette -->
+  <path d="M24 82 C36 62, 52 54, 64 62 C76 54, 92 62, 104 82 Z" fill="url(#isle)"/>
+  <!-- Knowledge nodes connecting over the island -->
+  <line x1="44" y1="42" x2="64" y2="28" stroke="#2E6F6D" stroke-width="3" stroke-linecap="round"/>
+  <line x1="64" y1="28" x2="86" y2="40" stroke="#2E6F6D" stroke-width="3" stroke-linecap="round"/>
+  <line x1="44" y1="42" x2="86" y2="40" stroke="#2E6F6D" stroke-opacity="0.4" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="44" cy="42" r="6" fill="#B7791F"/>
+  <circle cx="64" cy="28" r="7" fill="#2E6F6D"/>
+  <circle cx="86" cy="40" r="5.5" fill="#3B6EA5"/>
+</svg>

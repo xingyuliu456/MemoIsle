@@ -1,0 +1,28 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#16181A"
+    },
+    {
+      "name": "page_bg",
+      "value": "#16181A"
+    },
+    {
+      "name": "surface_bg",
+      "value": "#1D2023"
+    },
+    {
+      "name": "text_primary",
+      "value": "#E6E3DC"
+    },
+    {
+      "name": "text_secondary",
+      "value": "#9BA3AB"
+    },
+    {
+      "name": "accent_primary",
+      "value": "#5BB5B0"
+    }
+  ]
+}
