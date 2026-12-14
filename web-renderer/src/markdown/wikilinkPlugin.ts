@@ -55,6 +55,7 @@ export function toVaultAssetUrl(baseNotePath: string, src: string): string {
 
 export interface WikilinkEnv {
   notePath?: string;
+  embed?: (path: string, heading: string, label: string, wiki: boolean) => string;
 }
 
 export function wikilinkPlugin(md: MarkdownIt): void {
@@ -86,6 +87,9 @@ export function wikilinkPlugin(md: MarkdownIt): void {
       if (isEmbed && isImagePath(target)) {
         const token = state.push('memoisle_wiki_image', 'img', 0);
         token.meta = { target, alt: alias || target };
+      } else if (isEmbed && target && !/\.(pdf|mp[34]|wav)$/i.test(target)) {
+        const token = state.push('memoisle_embed', '', 0);
+        token.meta = { target, heading, alias };
       } else {
         const token = state.push('memoisle_wikilink', 'a', 0);
         token.meta = {
@@ -99,6 +103,11 @@ export function wikilinkPlugin(md: MarkdownIt): void {
     state.pos = closeIdx + 2;
     return true;
   });
+
+  md.renderer.rules.memoisle_embed = (tokens, idx, _opts, env: WikilinkEnv) => {
+    const { target, heading, alias } = tokens[idx].meta;
+    return env.embed?.(target, heading, alias, true) ?? md.utils.escapeHtml(target);
+  };
 
   md.renderer.rules.memoisle_wiki_image = (tokens, idx, _options, env: WikilinkEnv) => {
     const { target, alt } = tokens[idx].meta as { target: string; alt: string };
@@ -128,6 +137,12 @@ export function wikilinkPlugin(md: MarkdownIt): void {
     const srcIdx = token.attrIndex('src');
     if (srcIdx >= 0 && token.attrs) {
       const origSrc = token.attrs[srcIdx][1];
+      const [path, fragment = ''] = origSrc.split('#');
+      if (env.embed && /\.md$/i.test(path) && !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(path)) {
+        let heading = fragment;
+        try { heading = decodeURIComponent(fragment); } catch { /* keep malformed text */ }
+        return env.embed(normalizeVaultPath(env.notePath ?? '', path), heading, token.content, false);
+      }
       token.attrs[srcIdx][1] = toVaultAssetUrl(env?.notePath ?? '', origSrc);
     }
     token.attrSet('loading', 'lazy');

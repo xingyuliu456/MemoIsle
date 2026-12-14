@@ -32,7 +32,9 @@ export struct FileTreeDrawer {
   @Prop fileCount: number = 0;
   @Prop folderCount: number = 0;
 
-  @State expandedFolders: string[] = [];
+  @Link expandedFolders: string[];
+  @Prop vaultName: string = '';
+  onManageVaults: () => void = () => {};
 
   onSelectNote: (path: string) => void = () => {};
   onCloseDrawer: () => void = () => {};
@@ -279,23 +281,23 @@ export struct FileTreeDrawer {
           if (!this.readOnlyMode) {
             Button({ type: ButtonType.Circle }) {
               Image($r('app.media.ic_new_note'))
-                .width(20)
-                .height(20)
+                .width(26)
+                .height(26)
                 .fillColor(this.palette.textPrimary)
             }
-            .width(40)
-            .height(40)
+            .width(48)
+            .height(48)
             .backgroundColor(Color.Transparent)
             .onClick(() => this.onCreateNote(''))
 
             Button({ type: ButtonType.Circle }) {
               Image($r('app.media.ic_new_folder'))
-                .width(20)
-                .height(20)
+                .width(26)
+                .height(26)
                 .fillColor(this.palette.textPrimary)
             }
-            .width(40)
-            .height(40)
+            .width(48)
+            .height(48)
             .backgroundColor(Color.Transparent)
             .onClick(() => this.onCreateFolder(''))
           }
@@ -306,23 +308,23 @@ export struct FileTreeDrawer {
                 ? $r('app.media.ic_collapse_all')
                 : $r('app.media.ic_expand_all')
             )
-              .width(20)
-              .height(20)
+              .width(26)
+              .height(26)
               .fillColor(this.palette.textPrimary)
           }
-          .width(40)
-          .height(40)
+          .width(48)
+          .height(48)
           .backgroundColor(Color.Transparent)
           .onClick(() => this.toggleExpandAll())
 
           Button({ type: ButtonType.Circle }) {
             Image($r('app.media.ic_graph'))
-              .width(20)
-              .height(20)
+              .width(26)
+              .height(26)
               .fillColor(this.palette.textPrimary)
           }
-          .width(40)
-          .height(40)
+          .width(48)
+          .height(48)
           .backgroundColor(Color.Transparent)
           .onClick(() => this.onOpenGraph())
 
@@ -330,13 +332,13 @@ export struct FileTreeDrawer {
             Stack({ alignContent: Alignment.TopEnd }) {
               if (this.isSyncing) {
                 LoadingProgress()
-                  .width(20)
-                  .height(20)
+                  .width(26)
+                  .height(26)
                   .color(this.palette.accent)
               } else {
                 Image($r('app.media.ic_sync'))
-                  .width(20)
-                  .height(20)
+                  .width(26)
+                  .height(26)
                   .fillColor(this.dirtyCount > 0 && !this.readOnlyMode ? this.palette.accent : this.palette.textPrimary)
               }
               if (!this.isSyncing && this.dirtyCount > 0 && !this.readOnlyMode) {
@@ -348,8 +350,8 @@ export struct FileTreeDrawer {
               }
             }
           }
-          .width(40)
-          .height(40)
+          .width(48)
+          .height(48)
           .backgroundColor(Color.Transparent)
           .enabled(!this.isSyncing)
           .onClick(() => this.onTriggerSync())
@@ -357,7 +359,7 @@ export struct FileTreeDrawer {
         .width('100%')
         .justifyContent(FlexAlign.SpaceEvenly)
         .padding({ top: 4, bottom: 4 })
-        .borderRadius(24)
+        .borderRadius(28)
         .backgroundColor(this.glassBg())
         .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
         .border({ width: 0.6, color: this.glassBorder() })
@@ -372,10 +374,12 @@ export struct FileTreeDrawer {
         Row({ space: 10 }) {
           Column({ space: 2 }) {
             Row({ space: 6 }) {
-              Text('知屿 · 仓库')
+              Text(this.vaultName)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
                 .fontSize(16)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.palette.textPrimary)
+              Image($r('app.media.ic_chevron_down')).width(16).height(16).fillColor(this.palette.textSecondary)
               if (this.readOnlyMode) {
                 Text('只读')
                   .fontSize(10)
@@ -392,6 +396,8 @@ export struct FileTreeDrawer {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
+          .onClick(() => this.onManageVaults())
+          .accessibilityText(`管理仓库，当前为${this.vaultName}`)
 
           Button({ type: ButtonType.Circle }) {
             Image($r('app.media.ic_settings'))

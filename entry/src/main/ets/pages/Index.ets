@@ -6,6 +6,8 @@ import { PathUtils } from '../common/PathUtils';
 import { ThemeManager, ThemePalette, ThemePreference } from '../common/ThemeManager';
 import { FileTreeNode, LinkEdgeRecord, TocItem } from '../models/VaultModels';
 import { ConflictItem, ConflictResolution, SyncProgress } from '../models/SyncModels';
+import { VaultSession } from '../services/VaultSession';
+import { VaultPicker } from '../components/VaultPicker';
 import { VaultManager } from '../services/VaultManager';
 import { IndexService } from '../services/IndexService';
 import { LinkParser } from '../services/LinkParser';
@@ -30,6 +32,10 @@ struct Index {
   @StorageProp(StorageKeys.DIRTY_COUNT) dirtyCount: number = 0;
   @StorageProp(StorageKeys.VAULT_VERSION) @Watch('refreshTree') vaultVersion: number = 0;
 
+  @StorageProp(StorageKeys.READER_VERSION) @Watch('reloadReader') readerVersion: number = 0;
+  @State vaultName: string = VaultSession.current().name;
+  @State @Watch('saveExpansion') expandedFolders: string[] = VaultSession.current().expanded.slice();
+  private vaultDialog: CustomDialogController | null = null;
   @State treeNodes: FileTreeNode[] = [];
   @State fileCount: number = 0;
   @State folderCount: number = 0;
@@ -71,6 +77,47 @@ struct Index {
     }
     this.refreshTree();
     this.ensureValidActiveNote();
+  }
+
+  private reloadReader(): void {
+    if (!this.isEditMode && this.saveDebounceTimer === -1) {
+      this.loadNoteFromDisk(this.activeNotePath);
+    }
+  }
+
+  private saveExpansion(): void {
+    const info = VaultSession.current();
+    try {
+      VaultSession.update(info.id, info.readOnly, this.expandedFolders);
+    } catch {
+      promptAction.showToast({ message: '未能保存文件树展开状态' });
+    }
+  }
+
+  private manageVaults(): void {
+    this.flushPendingEdit();
+    this.isEditMode = false;
+    this.vaultDialog = new CustomDialogController({
+      builder: VaultPicker({
+        palette: this.getPalette(),
+        onSwitched: () => {
+          this.vaultName = VaultSession.current().name;
+          this.expandedFolders = VaultSession.current().expanded.slice();
+          this.noteContent = '';
+          this.tocItems = [];
+          this.outlinks = [];
+          this.backlinks = [];
+          this.conflictQueue = [];
+          this.showOutlineDrawer = false;
+          this.refreshTree();
+          this.ensureValidActiveNote();
+          this.showSidebar = true;
+        }
+      }),
+      autoCancel: false,
+      customStyle: true
+    });
+    this.vaultDialog.open();
   }
 
   private onReadOnlyChanged(): void {
@@ -223,8 +270,13 @@ struct Index {
       return;
     }
     const idx = IndexService.getInstance();
-    this.backlinks = await idx.getBacklinks(this.activeNotePath);
-    this.outlinks = await idx.getOutlinks(this.activeNotePath);
+    const path = this.activeNotePath;
+    const back = await idx.getBacklinks(path);
+    const out = await idx.getOutlinks(path);
+    if (idx === IndexService.getInstance() && path === this.activeNotePath) {
+      this.backlinks = back;
+      this.outlinks = out;
+    }
   }
 
   private handleContentEdited(newText: string): void {
@@ -274,7 +326,7 @@ struct Index {
       return;
     }
     this.isSyncing = true;
-    this.syncBannerText = this.readOnlyMode ? '正在拉取远端更新（只读模式）...' : '正在连接 Gitee...';
+    this.syncBannerText = this.readOnlyMode ? '正在拉取远端更新（只读模式）...' : '正在连接远端...';
     const res = await engine.sync(this.readOnlyMode, (prog: SyncProgress) => {
       this.syncBannerText = prog.message;
     });
@@ -291,7 +343,8 @@ struct Index {
       promptAction.showToast({ message: res.errorMessage, duration: 3000 });
     } else if (this.readOnlyMode) {
       promptAction.showToast({
-        message: `只读拉取完成：更新 ${res.pulledCount} 项`,
+        message: res.conflicts.length ? `只读拉取完成，保留 ${res.conflicts.length} 个冲突文件` :
+          `只读拉取完成：更新 ${res.pulledCount} 项`,
         duration: 2500
       });
     } else {
@@ -301,7 +354,7 @@ struct Index {
       });
     }
 
-    if (res.conflicts.length > 0) {
+    if (!this.readOnlyMode && res.conflicts.length > 0) {
       this.conflictQueue = res.conflicts;
       this.showNextConflict();
     }
@@ -421,6 +474,10 @@ struct Index {
             const vault = VaultManager.getInstance();
             const oldChildFiles = node.isDirectory ? vault.listFilesUnder(node.path) : [];
             vault.renamePath(node.path, newRel);
+            if (node.isDirectory) {
+              this.expandedFolders = this.expandedFolders.map((p: string) =>
+                p === node.path || p.startsWith(node.path + '/') ? newRel + p.slice(node.path.length) : p);
+            }
             if (!node.isDirectory) {
               SyncEngine.getInstance().markLocalDeleted(node.path);
               SyncEngine.getInstance().markLocalModified(newRel);
@@ -487,6 +544,8 @@ struct Index {
                 }
               }
               vault.deletePath(node.path);
+              this.expandedFolders = this.expandedFolders.filter((p: string) =>
+                p !== node.path && !p.startsWith(node.path + '/'));
               if (this.activeNotePath === node.path || this.activeNotePath.startsWith(`${node.path}/`)) {
                 this.activeNotePath = '';
                 this.noteContent = '';
@@ -582,7 +641,7 @@ struct Index {
         .onClick(() => {
           void this.triggerSync();
         })
-      MenuItem({ content: 'Gitee 同步配置' })
+      MenuItem({ content: 'Git 同步配置' })
         .onClick(() => {
           void router.pushUrl({ url: 'pages/SyncConfigPage' });
         })
@@ -725,6 +784,7 @@ struct Index {
           })
         } else {
           MarkdownWebView({
+            version: this.readerVersion,
             markdown: this.noteContent,
             notePath: this.activeNotePath,
             isDark: this.getPalette().isDark,
@@ -776,6 +836,9 @@ struct Index {
             Column() {
               FileTreeDrawer({
                 nodes: this.treeNodes,
+                expandedFolders: $expandedFolders,
+                vaultName: this.vaultName,
+                onManageVaults: () => this.manageVaults(),
                 treeVersion: this.vaultVersion,
                 activePath: this.activeNotePath,
                 palette: this.getPalette(),
@@ -826,6 +889,9 @@ struct Index {
             Column() {
               FileTreeDrawer({
                 nodes: this.treeNodes,
+                expandedFolders: $expandedFolders,
+                vaultName: this.vaultName,
+                onManageVaults: () => this.manageVaults(),
                 treeVersion: this.vaultVersion,
                 activePath: this.activeNotePath,
                 palette: this.getPalette(),

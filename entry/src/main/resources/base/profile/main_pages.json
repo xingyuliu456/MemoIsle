@@ -1,6 +1,7 @@
 {
   "src": [
     "pages/Index",
+    "pages/VaultErrorPage",
     "pages/SearchPage",
     "pages/GraphPage",
     "pages/SyncConfigPage",

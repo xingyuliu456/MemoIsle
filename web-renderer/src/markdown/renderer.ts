@@ -2,7 +2,7 @@ import MarkdownIt from 'markdown-it';
 import hljs from 'highlight.js';
 import { mathPlugin } from './mathPlugin';
 import { calloutPlugin } from './calloutPlugin';
-import { wikilinkPlugin, toVaultAssetUrl } from './wikilinkPlugin';
+import { wikilinkPlugin, toVaultAssetUrl, normalizeVaultPath } from './wikilinkPlugin';
 
 export interface TocItem {
   id: string;
@@ -206,13 +206,61 @@ function createMarkdownEngine(): MarkdownIt {
 
 const mdEngine = createMarkdownEngine();
 
-export function renderMarkdown(markdown: string, notePath: string): RenderedNote {
+type EmbeddedNote = { path: string; markdown: string };
+
+export function renderMarkdown(markdown: string, notePath: string, embeds: EmbeddedNote[] = []): RenderedNote {
+  const notes = new Map(embeds.map(n => [n.path, n.markdown]));
+  notes.set(notePath, markdown);
+  return renderNoteBody(markdown, notePath, notes, [], '', { count: 0, remaining: 2000000 });
+}
+
+function renderNoteBody(markdown: string, notePath: string, notes: Map<string, string>, parents: string[],
+  section: string, budget: { count: number; remaining: number }): RenderedNote {
   const { frontmatterHtml, body } = extractFrontmatter(markdown);
   const toc: TocItem[] = [];
   const seenSlugs = new Map<string, number>();
 
-  const env = { notePath };
-  const tokens = mdEngine.parse(body, env);
+  const esc = mdEngine.utils.escapeHtml;
+  const prefix = parents.length ? `embed-${budget.count}-` : '';
+  const embed = (target: string, heading: string, label: string, wiki: boolean): string => {
+    let path = target;
+    if (wiki) {
+      const file = /\.md$/i.test(target) ? target : `${target}.md`;
+      const local = normalizeVaultPath(notePath, file);
+      path = notes.has(file) ? file : notes.has(local) ? local :
+        [...notes.keys()].find(p => p.toLowerCase().endsWith('/' + file.toLowerCase())) ?? file;
+    }
+    const title = label || path.split('/').pop()!.replace(/\.md$/i, '');
+    const link = `<a href="#" data-link-type="mdlink" data-target="${esc(path)}" data-heading="${esc(heading)}">${esc(title)} ↗</a>`;
+    const content = notes.get(path);
+    let html: string;
+    if (path === notePath || parents.includes(path)) {
+      html = '<span class="mi-embed-status">循环引用</span>';
+    } else if (content === undefined) {
+      html = '<span class="mi-embed-status">无法载入引用的笔记</span>';
+    } else if (parents.length >= 5 || ++budget.count > 48 || (budget.remaining -= content.length) < 0) {
+      html = '<span class="mi-embed-status">引用过多，请打开原文</span>';
+    } else {
+      html = renderNoteBody(content, path, notes, [...parents, notePath], heading, budget).html;
+    }
+    return `<section class="mi-embed">${link}${html}</section>`;
+  };
+  const env = { notePath, embed };
+  let tokens = mdEngine.parse(body, env);
+  if (section) {
+    const start = tokens.findIndex((t, i) => t.type === 'heading_open' &&
+      tokens[i + 1]?.content.trim().toLowerCase() === section.trim().toLowerCase());
+    if (start < 0) return { html: '<span class="mi-embed-status">未找到引用的小节</span>', toc, hasMermaid: false };
+    const end = tokens.findIndex((t, i) => i > start && t.type === 'heading_open' && t.tag <= tokens[start].tag);
+    tokens = tokens.slice(start, end < 0 ? undefined : end);
+  }
+  // A paragraph containing an embedded article needs a block-capable container.
+  for (let i = 1; i < tokens.length - 1; i++) {
+    if (tokens[i - 1].type === 'paragraph_open' && tokens[i].children?.some(t =>
+      t.type === 'memoisle_embed' || (t.type === 'image' && /\.md(#|$)/i.test(t.attrGet('src') ?? '')))) {
+      tokens[i - 1].tag = tokens[i + 1].tag = 'div';
+    }
+  }
 
   // Inject heading IDs and build TOC
   for (let i = 0; i < tokens.length; i++) {
@@ -220,7 +268,7 @@ export function renderMarkdown(markdown: string, notePath: string): RenderedNote
       const level = Number(tokens[i].tag.slice(1)) || 1;
       const inlineTok = tokens[i + 1];
       const text = inlineTok ? inlineTok.content.replace(/[`*_~]/g, '').trim() : '';
-      const id = slugifyHeading(text, seenSlugs);
+      const id = prefix + slugifyHeading(text, seenSlugs);
       tokens[i].attrSet('id', id);
       toc.push({ id, level, text });
     }
@@ -239,7 +287,7 @@ export function renderMarkdown(markdown: string, notePath: string): RenderedNote
 
   const hasMermaid = bodyHtml.includes('class="mermaid"');
   return {
-    html: frontmatterHtml + bodyHtml,
+    html: (parents.length ? '' : frontmatterHtml) + bodyHtml,
     toc,
     hasMermaid
   };

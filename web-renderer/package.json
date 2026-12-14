@@ -1,13 +1,13 @@
 {
   "name": "memoisle-web-renderer",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "node typecheck.mjs"
   },
   "dependencies": {
     "highlight.js": "^11.11.1",
@@ -18,6 +18,7 @@
   "devDependencies": {
     "@types/katex": "^0.16.7",
     "@types/markdown-it": "^14.1.2",
+    "@types/node": "^22.20.8",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
     "vitest": "^3.0.5"

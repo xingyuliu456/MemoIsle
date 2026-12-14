@@ -1,8 +1,9 @@
-export type SyncProviderType = 'gitee';
+export type SyncProviderType = 'gitee' | 'github' | 'gitlab' | 'gitcode';
 
 export interface SyncConfig {
   provider: SyncProviderType;
   repoUrl: string;
+  apiBase?: string;
   owner: string;
   repo: string;
   branch: string;

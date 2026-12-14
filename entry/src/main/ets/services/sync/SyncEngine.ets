@@ -1,7 +1,5 @@
-import { common } from '@kit.AbilityKit';
-import { preferences } from '@kit.ArkData';
 import { fileIo } from '@kit.CoreFileKit';
-import { util } from '@kit.ArkTS';
+import { writeJson } from '../SandboxJson';
 import { AppConstants, StorageKeys } from '../../common/Constants';
 import { PathUtils } from '../../common/PathUtils';
 import {
@@ -19,14 +17,18 @@ import { VaultManager } from '../VaultManager';
 import { IndexService } from '../IndexService';
 import { SecretStore } from '../SecretStore';
 import { RepoConnectionInfo, SyncProvider } from './SyncProvider';
-import { GiteeSyncProvider } from './GiteeSyncProvider';
+import { GitLabSyncProvider } from './GitLabSyncProvider';
+import { endpoint, sameRepo } from './RepoAddress';
+import { GiteeSyncProvider, GitHubSyncProvider, GitCodeSyncProvider } from './GiteeSyncProvider';
 import { SyncDiffEngine } from './SyncDiffEngine';
 
 export type ProgressListener = (progress: SyncProgress) => void;
 
 export class SyncEngine {
   private static instance: SyncEngine | null = null;
-  private prefs: preferences.Preferences | null = null;
+  public suspended: boolean = false;
+  private id: string = '';
+  private configPath: string = '';
   private manifestPath: string = '';
   private entryMap: Map<string, ManifestEntry> = new Map<string, ManifestEntry>();
   private manifestBranch: string = AppConstants.DEFAULT_BRANCH;
@@ -41,8 +43,6 @@ export class SyncEngine {
   };
   private provider: SyncProvider = new GiteeSyncProvider();
   private isSyncing: boolean = false;
-  private encoder: util.TextEncoder = new util.TextEncoder();
-  private decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
 
   public static getInstance(): SyncEngine {
     if (!SyncEngine.instance) {
@@ -51,19 +51,65 @@ export class SyncEngine {
     return SyncEngine.instance;
   }
 
-  public async init(context: common.UIAbilityContext): Promise<void> {
-    await SecretStore.init(context);
-    this.prefs = await preferences.getPreferences(context, AppConstants.PREFS_NAME);
-    this.manifestPath = `${context.filesDir}/${AppConstants.MANIFEST_FILE_NAME}`;
-    await this.loadConfig();
-    this.loadManifest();
-    this.refreshDirtyCount();
+  public static activate(engine: SyncEngine): void {
+    SyncEngine.instance = engine;
+    engine.notifyReader();
+    engine.refreshDirtyCount();
+    AppStorage.setOrCreate<number>(StorageKeys.LAST_SYNC_TIME, engine.lastSyncTime);
+  }
+
+  private notifyReader(): void {
+    const old = AppStorage.get<number>(StorageKeys.READER_VERSION) ?? 0;
+    AppStorage.setOrCreate<number>(StorageKeys.READER_VERSION, old + 1);
+  }
+
+  public busy(): boolean {
+    return this.suspended || this.isSyncing;
+  }
+
+  private providerFor(cfg: SyncConfig): SyncProvider {
+    switch (cfg.provider) {
+      case 'github': return new GitHubSyncProvider();
+      case 'gitlab': return new GitLabSyncProvider();
+      case 'gitcode': return new GitCodeSyncProvider();
+      case 'gitee': return new GiteeSyncProvider();
+      default: throw new Error('不支持该同步平台');
+    }
+  }
+
+  public init(dir: string, id: string): void {
+    this.id = id;
+    this.manifestPath = `${dir}/${AppConstants.MANIFEST_FILE_NAME}`;
+    this.configPath = `${dir}/sync_config.json`;
+    if (fileIo.accessSync(this.configPath)) {
+      this.config = JSON.parse(fileIo.readTextSync(this.configPath)) as SyncConfig;
+      this.provider = this.providerFor(this.config);
+    }
+    if (fileIo.accessSync(this.manifestPath)) {
+      const saved = JSON.parse(fileIo.readTextSync(this.manifestPath)) as SyncManifest;
+      if (!Array.isArray(saved.entries)) {
+        throw new Error('同步记录异常，已停止读取');
+      }
+      for (const entry of saved.entries) {
+        this.entryMap.set(entry.path, entry);
+      }
+      this.manifestBranch = saved.branch;
+      this.lastSyncTime = saved.lastSyncTime || 0;
+    }
+  }
+
+  public savedToken(cfg: SyncConfig): Promise<string> {
+    if (!this.isConfigured() || endpoint(this.config) !== endpoint(cfg)) {
+      return Promise.resolve('');
+    }
+    return SecretStore.getToken(this.id);
   }
 
   public getConfig(): SyncConfig {
     return {
       provider: this.config.provider,
       repoUrl: this.config.repoUrl,
+      apiBase: this.config.apiBase,
       owner: this.config.owner,
       repo: this.config.repo,
       branch: this.config.branch,
@@ -76,18 +122,38 @@ export class SyncEngine {
   }
 
   public async saveConfig(newConfig: SyncConfig, token?: string): Promise<void> {
-    this.config = newConfig;
-    if (this.prefs) {
-      await this.prefs.put('sync_config_json', JSON.stringify(newConfig));
-      await this.prefs.flush();
+    if (this.busy()) {
+      throw new Error('请等待当前同步或切换完成');
     }
-    if (token !== undefined && token.trim().length > 0) {
-      await SecretStore.saveToken(token.trim());
+    if (this.isConfigured() && !sameRepo(this.config, newConfig) &&
+      (this.lastSyncTime > 0 || this.entryMap.size > 0)) {
+      throw new Error('此仓库已有同步记录，请从文件树下方新建仓库来连接其他远端或分支');
+    }
+    this.isSyncing = true;
+    try {
+      const changed = !this.isConfigured() || endpoint(this.config) !== endpoint(newConfig);
+      if (changed) {
+        if (!token?.trim()) {
+          throw new Error('更换 API 地址后，请重新填写令牌');
+        }
+        await SecretStore.clearToken(this.id);
+        if (await SecretStore.getToken(this.id)) {
+          throw new Error('无法移除旧令牌，请重试');
+        }
+      }
+      writeJson(this.configPath, newConfig);
+      this.config = newConfig;
+      this.provider = this.providerFor(newConfig);
+      if (token?.trim()) {
+        await SecretStore.saveToken(token.trim(), this.id);
+      }
+    } finally {
+      this.isSyncing = false;
     }
   }
 
   public async testConnection(cfg: SyncConfig, token: string): Promise<RepoConnectionInfo> {
-    return this.provider.testConnection(cfg, token);
+    return this.providerFor(cfg).testConnection(cfg, token);
   }
 
   public getDirtyPaths(): Set<string> {
@@ -140,11 +206,7 @@ export class SyncEngine {
   }
 
   public async autoPullIfEnabled(): Promise<void> {
-    if (!this.config.autoPullOnForeground || !this.isConfigured() || this.isSyncing) {
-      return;
-    }
-    const token = await SecretStore.getToken();
-    if (!token) {
+    if (!this.config.autoPullOnForeground || !this.isConfigured() || this.busy()) {
       return;
     }
     await this.sync(true);
@@ -159,39 +221,27 @@ export class SyncEngine {
       errorMessage: ''
     };
 
-    if (this.isSyncing) {
+    if (this.busy()) {
       result.errorMessage = '同步正在进行中，请稍候';
       return result;
     }
     if (!this.isConfigured()) {
-      result.errorMessage = '尚未配置 Gitee 仓库';
-      return result;
-    }
-
-    const token = await SecretStore.getToken();
-    if (!token) {
-      result.errorMessage = '未找到 Gitee 私人令牌，请前往同步配置页填写';
+      result.errorMessage = '尚未配置 Git 仓库';
       return result;
     }
 
     this.isSyncing = true;
     const vault = VaultManager.getInstance();
-
     try {
+      const token = await SecretStore.getToken(this.id);
+      if (!token) {
+        throw new Error('请前往同步配置页填写私人令牌');
+      }
       this.emitProgress(onProgress, 'fetching_tree', 0, 1, '正在获取远端目录树...');
       const remoteTree = await this.provider.fetchRemoteTree(this.config, token);
-      const isInitialClone = this.entryMap.size === 0;
-      const remoteHasWelcome = remoteTree.some(
-        (item: RemoteTreeEntry) => item.type === 'blob' && item.path === AppConstants.WELCOME_NOTE_PATH
-      );
-
-      // Remove bundled welcome note before first clone (or if unmodified & absent from remote)
-      // so it is cleanly replaced by the user's real vault and never accidentally pushed to Gitee.
-      if (vault.exists(AppConstants.WELCOME_NOTE_PATH)) {
-        if ((isInitialClone && remoteTree.length > 0) || (!remoteHasWelcome && vault.isUnmodifiedWelcomeNote())) {
-          vault.deletePath(AppConstants.WELCOME_NOTE_PATH);
-          this.entryMap.delete(AppConstants.WELCOME_NOTE_PATH);
-        }
+      if (vault.isUnmodifiedWelcomeNote() && !this.entryMap.get(AppConstants.WELCOME_NOTE_PATH)?.remoteSha) {
+        vault.deletePath(AppConstants.WELCOME_NOTE_PATH);
+        this.entryMap.delete(AppConstants.WELCOME_NOTE_PATH);
       }
 
       const localFiles = vault.listAllFiles(true);
@@ -303,6 +353,9 @@ export class SyncEngine {
         AppStorage.setOrCreate<string>(StorageKeys.ACTIVE_NOTE_PATH, mdNotes.length > 0 ? mdNotes[0] : '');
       }
 
+      if (result.pulledCount || result.deletedLocalCount) {
+        this.notifyReader();
+      }
       this.emitProgress(onProgress, 'done', 1, 1, '同步完成');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -316,7 +369,22 @@ export class SyncEngine {
   }
 
   public async resolveConflict(item: ConflictItem, choice: ConflictResolution): Promise<void> {
-    const token = await SecretStore.getToken();
+    if (this.busy() || AppStorage.get<boolean>(StorageKeys.READ_ONLY_MODE)) {
+      throw new Error('当前状态下无法处理冲突');
+    }
+    this.isSyncing = true;
+    try {
+      await this.applyResolution(item, choice);
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+
+  private async applyResolution(item: ConflictItem, choice: ConflictResolution): Promise<void> {
+    const token = await SecretStore.getToken(this.id);
+    if (!token) {
+      throw new Error('请先填写仓库令牌');
+    }
     const vault = VaultManager.getInstance();
 
     if (choice === 'keep_remote_save_copy') {
@@ -405,6 +473,7 @@ export class SyncEngine {
     this.saveManifest();
     this.refreshDirtyCount();
     await IndexService.getInstance().rebuildAll();
+    this.notifyReader();
   }
 
   private async pullEntriesConcurrent(
@@ -450,7 +519,14 @@ export class SyncEngine {
     for (let i = 0; i < workerCount; i++) {
       workers.push(worker());
     }
-    await Promise.all(workers);
+    // Drain every worker before unlocking the vault, including after a failed download.
+    const settled = await Promise.allSettled(workers);
+    for (const outcome of settled) {
+      if (outcome.status === 'rejected') {
+        this.saveManifest();
+        throw new Error(String(outcome.reason));
+      }
+    }
   }
 
   private emitProgress(
@@ -483,66 +559,7 @@ export class SyncEngine {
     };
   }
 
-  private async loadConfig(): Promise<void> {
-    if (!this.prefs) {
-      return;
-    }
-    const raw = (await this.prefs.get('sync_config_json', '')) as string;
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as SyncConfig;
-        this.config = parsed;
-      } catch {
-        // Keep defaults
-      }
-    }
-  }
-
-  private loadManifest(): void {
-    try {
-      if (!fileIo.accessSync(this.manifestPath)) {
-        return;
-      }
-      const stat = fileIo.statSync(this.manifestPath);
-      const buf = new ArrayBuffer(stat.size);
-      const file = fileIo.openSync(this.manifestPath, fileIo.OpenMode.READ_ONLY);
-      try {
-        fileIo.readSync(file.fd, buf);
-      } finally {
-        fileIo.closeSync(file);
-      }
-      const text = this.decoder.decodeToString(new Uint8Array(buf));
-      const parsed = JSON.parse(text) as SyncManifest;
-      if (parsed && Array.isArray(parsed.entries)) {
-        this.entryMap.clear();
-        for (let i = 0; i < parsed.entries.length; i++) {
-          const item = parsed.entries[i];
-          this.entryMap.set(item.path, item);
-        }
-        this.manifestBranch = parsed.branch || AppConstants.DEFAULT_BRANCH;
-        this.lastSyncTime = parsed.lastSyncTime ?? 0;
-        AppStorage.setOrCreate<number>(StorageKeys.LAST_SYNC_TIME, this.lastSyncTime);
-      }
-    } catch {
-      // Fresh manifest
-    }
-  }
-
   private saveManifest(): void {
-    if (!this.manifestPath) {
-      return;
-    }
-    const json = JSON.stringify(this.buildManifestSnapshot());
-    const bytes = this.encoder.encodeInto(json);
-    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    const file = fileIo.openSync(
-      this.manifestPath,
-      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC
-    );
-    try {
-      fileIo.writeSync(file.fd, buf);
-    } finally {
-      fileIo.closeSync(file);
-    }
+    writeJson(this.manifestPath, this.buildManifestSnapshot());
   }
 }

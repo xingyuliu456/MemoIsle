@@ -87,7 +87,7 @@ export class SyncDiffEngine {
       }
 
       // Case 2: New local file, not in manifest and not on remote
-      if (!remote && !entry && existsLocally) {
+      if (!remote && (!entry || (!entry.remoteSha && !entry.deletedLocally)) && existsLocally) {
         toPushCreate.push(path);
         return;
       }

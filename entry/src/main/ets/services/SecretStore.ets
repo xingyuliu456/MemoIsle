@@ -21,9 +21,9 @@ export class SecretStore {
     }
   }
 
-  public static async saveToken(token: string): Promise<void> {
+  public static async saveToken(token: string, id: string): Promise<void> {
     const clean = token.trim();
-    const aliasBytes = SecretStore.encoder.encodeInto(AppConstants.ASSET_TOKEN_ALIAS);
+    const aliasBytes = SecretStore.encoder.encodeInto(id ? `memoisle_pat_${id}` : AppConstants.ASSET_TOKEN_ALIAS);
     const secretBytes = SecretStore.encoder.encodeInto(clean);
 
     // Primary: HarmonyOS AssetStoreKit (no IS_PERSISTENT so no restricted permission required)
@@ -36,14 +36,14 @@ export class SecretStore {
       await asset.add(attr);
       // Clear any legacy fallback copy once securely stored
       if (SecretStore.fallbackPrefs) {
-        await SecretStore.fallbackPrefs.delete(FALLBACK_TOKEN_KEY);
+        await SecretStore.fallbackPrefs.delete(id ? `${FALLBACK_TOKEN_KEY}_${id}` : FALLBACK_TOKEN_KEY);
         await SecretStore.fallbackPrefs.flush();
       }
       return;
     } catch {
       // Fallback to app-private sandbox preferences if AssetStore rejects on specific ROM/emulator
       if (SecretStore.fallbackPrefs) {
-        await SecretStore.fallbackPrefs.put(FALLBACK_TOKEN_KEY, clean);
+        await SecretStore.fallbackPrefs.put(id ? `${FALLBACK_TOKEN_KEY}_${id}` : FALLBACK_TOKEN_KEY, clean);
         await SecretStore.fallbackPrefs.flush();
         return;
       }
@@ -51,9 +51,9 @@ export class SecretStore {
     }
   }
 
-  public static async getToken(): Promise<string> {
+  public static async getToken(id: string): Promise<string> {
     const query: asset.AssetMap = new Map();
-    query.set(asset.Tag.ALIAS, SecretStore.encoder.encodeInto(AppConstants.ASSET_TOKEN_ALIAS));
+    query.set(asset.Tag.ALIAS, SecretStore.encoder.encodeInto(id ? `memoisle_pat_${id}` : AppConstants.ASSET_TOKEN_ALIAS));
     query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL);
 
     try {
@@ -71,7 +71,7 @@ export class SecretStore {
 
     if (SecretStore.fallbackPrefs) {
       try {
-        const val = (await SecretStore.fallbackPrefs.get(FALLBACK_TOKEN_KEY, '')) as string;
+        const val = (await SecretStore.fallbackPrefs.get(id ? `${FALLBACK_TOKEN_KEY}_${id}` : FALLBACK_TOKEN_KEY, '')) as string;
         return val || '';
       } catch {
         return '';
@@ -80,9 +80,9 @@ export class SecretStore {
     return '';
   }
 
-  public static async clearToken(): Promise<void> {
+  public static async clearToken(id: string): Promise<void> {
     const query: asset.AssetMap = new Map();
-    query.set(asset.Tag.ALIAS, SecretStore.encoder.encodeInto(AppConstants.ASSET_TOKEN_ALIAS));
+    query.set(asset.Tag.ALIAS, SecretStore.encoder.encodeInto(id ? `memoisle_pat_${id}` : AppConstants.ASSET_TOKEN_ALIAS));
     try {
       await asset.remove(query);
     } catch {
@@ -90,7 +90,7 @@ export class SecretStore {
     }
     if (SecretStore.fallbackPrefs) {
       try {
-        await SecretStore.fallbackPrefs.delete(FALLBACK_TOKEN_KEY);
+        await SecretStore.fallbackPrefs.delete(id ? `${FALLBACK_TOKEN_KEY}_${id}` : FALLBACK_TOKEN_KEY);
         await SecretStore.fallbackPrefs.flush();
       } catch {
         // Ignore

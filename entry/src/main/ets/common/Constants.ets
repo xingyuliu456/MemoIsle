@@ -19,6 +19,7 @@ export class StorageKeys {
   public static readonly PENDING_SCROLL_HEADING: string = 'memoisle_pending_heading';
   public static readonly DIRTY_COUNT: string = 'memoisle_dirty_count';
   public static readonly LAST_SYNC_TIME: string = 'memoisle_last_sync_time';
+  public static readonly READER_VERSION: string = 'memoisle_reader_version';
   public static readonly VAULT_VERSION: string = 'memoisle_vault_version';
   public static readonly READ_ONLY_MODE: string = 'memoisle_read_only_mode';
 }

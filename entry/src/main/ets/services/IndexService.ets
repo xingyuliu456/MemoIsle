@@ -1,6 +1,5 @@
 import { common } from '@kit.AbilityKit';
 import { relationalStore } from '@kit.ArkData';
-import { AppConstants } from '../common/Constants';
 import { PathUtils } from '../common/PathUtils';
 import {
   GraphColorRule,
@@ -31,20 +30,41 @@ export class IndexService {
   private static instance: IndexService | null = null;
   private store: relationalStore.RdbStore | null = null;
   private ready: boolean = false;
+  private vault: VaultManager;
+
+  constructor(vault: VaultManager) {
+    this.vault = vault;
+  }
+
+  public static activate(index: IndexService): void {
+    const previous = IndexService.instance;
+    IndexService.instance = index;
+    if (previous) {
+      void previous.close();
+    }
+  }
+
+  public async close(): Promise<void> {
+    const db = this.store;
+    this.store = null;
+    if (db) {
+      await db.close();
+    }
+  }
 
   public static getInstance(): IndexService {
     if (!IndexService.instance) {
-      IndexService.instance = new IndexService();
+      throw new Error('索引尚未就绪');
     }
     return IndexService.instance;
   }
 
-  public async init(context: common.UIAbilityContext): Promise<void> {
+  public async init(context: common.UIAbilityContext, dbName: string): Promise<void> {
     if (this.ready && this.store) {
       return;
     }
     const config: relationalStore.StoreConfig = {
-      name: AppConstants.DB_NAME,
+      name: dbName,
       securityLevel: relationalStore.SecurityLevel.S1
     };
     this.store = await relationalStore.getRdbStore(context, config);
@@ -80,7 +100,7 @@ export class IndexService {
     if (!this.store) {
       return;
     }
-    const vault = VaultManager.getInstance();
+    const vault = this.vault;
     const mdPaths = vault.listMarkdownFiles();
 
     await this.store.executeSql('DELETE FROM notes');
@@ -96,7 +116,7 @@ export class IndexService {
     if (!this.store) {
       return;
     }
-    const vault = VaultManager.getInstance();
+    const vault = this.vault;
     const allMd = vault.listMarkdownFiles();
     await this.removeNoteFromIndex(notePath);
     if (vault.exists(notePath)) {
@@ -121,7 +141,7 @@ export class IndexService {
     if (!this.store) {
       return;
     }
-    const vault = VaultManager.getInstance();
+    const vault = this.vault;
     let content = '';
     try {
       content = vault.readText(notePath);
@@ -315,7 +335,7 @@ export class IndexService {
 
   private loadOptionalColorRules(): GraphColorRule[] {
     const rules: GraphColorRule[] = [];
-    const vault = VaultManager.getInstance();
+    const vault = this.vault;
     if (!vault.exists('.obsidian/graph.json')) {
       return rules;
     }

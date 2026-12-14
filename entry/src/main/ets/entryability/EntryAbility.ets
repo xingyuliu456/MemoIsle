@@ -3,8 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { StorageKeys } from '../common/Constants';
 import { ThemeManager, ThemePreference } from '../common/ThemeManager';
-import { VaultManager } from '../services/VaultManager';
-import { IndexService } from '../services/IndexService';
+import { VaultSession } from '../services/VaultSession';
 import { SyncEngine } from '../services/sync/SyncEngine';
 import { AppPrefsService } from '../services/AppPrefsService';
 
@@ -12,6 +11,7 @@ const DOMAIN = 0x0001;
 const TAG = 'MemoIsleAbility';
 
 export default class EntryAbility extends UIAbility {
+  private ready: Promise<void> = Promise.resolve();
   private mainWindow: window.Window | null = null;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -25,13 +25,15 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate<number>(StorageKeys.DIRTY_COUNT, 0);
     AppStorage.setOrCreate<number>(StorageKeys.LAST_SYNC_TIME, 0);
     AppStorage.setOrCreate<number>(StorageKeys.VAULT_VERSION, 0);
+    AppStorage.setOrCreate<number>(StorageKeys.READER_VERSION, 0);
 
-    VaultManager.getInstance().init(this.context);
-    void AppPrefsService.init(this.context).then(() => {
-      this.applySystemBarTheme();
-    });
-    void IndexService.getInstance().init(this.context);
-    void SyncEngine.getInstance().init(this.context);
+    this.ready = this.prepare();
+  }
+
+  private async prepare(): Promise<void> {
+    await AppPrefsService.init(this.context);
+    this.applySystemBarTheme();
+    await VaultSession.init(this.context);
   }
 
   private applySystemBarTheme(): void {
@@ -68,6 +70,13 @@ export default class EntryAbility extends UIAbility {
     } catch {
       // Ignore
     }
+    void this.ready.then(() => this.loadIndex(windowStage)).catch(() => {
+      hilog.error(DOMAIN, TAG, 'Failed to initialize vault');
+      windowStage.loadContent('pages/VaultErrorPage');
+    });
+  }
+
+  private loadIndex(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
         hilog.error(DOMAIN, TAG, 'Failed to load Index page: %{public}s', JSON.stringify(err));
@@ -78,6 +87,6 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     hilog.info(DOMAIN, TAG, 'EntryAbility onForeground');
     this.applySystemBarTheme();
-    void SyncEngine.getInstance().autoPullIfEnabled();
+    void this.ready.then(() => SyncEngine.getInstance().autoPullIfEnabled()).catch(() => {});
   }
 }

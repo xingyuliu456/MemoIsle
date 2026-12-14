@@ -1,16 +1,24 @@
 # 知屿（MemoIsle）— 纯血鸿蒙 Markdown 知识库
 
-原生纯血鸿蒙（HarmonyOS NEXT / 5.0.2+ ~ 7.0）离线优先 Markdown 知识库客户端，采用 **ArkUI 原生外壳 + 离线 ArkWeb 渲染引擎 + Gitee REST API v5 增量同步** 架构。
+原生纯血鸿蒙（HarmonyOS NEXT / 5.0.2+ ~ 7.0）离线优先 Markdown 知识库客户端，采用 **ArkUI 原生外壳 + 离线 ArkWeb 渲染引擎 + Git 托管平台 REST API 增量同步** 架构。
 
 > 本软件为独立原创项目，兼容通用 Markdown、LaTeX 公式、Mermaid、Callout 与双链语法，不包含第三方商业笔记软件的品牌素材或专有代码。
+
+## v1.1.0 使用说明
+
+- 点文件树底部的仓库名，打开「管理仓库」。可以新建或切换仓库，点「可编辑 / 只读」切换权限。删除前要先切到其他仓库，删除只影响本机，未推送的修改也会删除。
+- 首次升级会把旧仓库移到 `filesDir/vaults/default/files`，迁移同步清单、配置、令牌和只读偏好，并重建索引。各仓库分别保存文件、索引、同步进度、凭据和文件树展开状态。主题由所有仓库共用。
+- 从文件树点击同步按钮，或从右上角菜单进入「Git 同步配置」。粘贴 HTTPS 仓库地址或 `git@主机:组织/仓库.git`。支持 Gitee、GitHub、GitCode 以及 GitLab 子组。其他 HTTPS 主机按自建 GitLab 处理。使用 GitHub API 代理时，代理会收到令牌，请先确认地址可信。更换 API 地址需重新输入令牌。
+- 第一次同步前，若只想下载，请先开启当前仓库的只读模式。有同步记录的本地仓库要连接其他远端或分支时，请新建本地仓库，避免混用同步记录。
+- 阅读器支持 `![说明](../目录/笔记.md)`、`![](笔记.md#小节)` 和 `![[笔记#小节]]`，点引用标题可跳转到原文。图谱在缩小时收起普通标签，放大后逐渐显示名称，优先显示搜索和选中的节点。
 
 ## 目录结构
 
 - `AppScope/`：应用全局配置（包名 `com.memoisle.harmony`、原创纸墨风图标）
 - `entry/`：鸿蒙主模块（ArkTS Stage 模型，API 14+）
-  - `ets/pages/`：`Index`（阅读/编辑主界面）、`SearchPage`（全文搜索）、`GraphPage`（全局/局部知识图谱）、`SyncConfigPage`（Gitee 同步配置）、`SettingsPage`（主题与附件清理）
+  - `ets/pages/`：`Index`（阅读/编辑主界面）、`SearchPage`（全文搜索）、`GraphPage`（全局/局部知识图谱）、`SyncConfigPage`（Git 同步配置）、`SettingsPage`（主题与附件清理）
   - `ets/services/`：`VaultManager`（沙箱文件管理）、`LinkParser`（双链与相对链接解析）、`IndexService`（SQLite 全文与图谱索引）、`PdfExportService`（A4 PDF 导出与系统分享）、`AttachmentService`（相册插图到 `./assets`）、`SecretStore`（AssetStoreKit 令牌安全存储）
-  - `ets/services/sync/`：`SyncProvider` 抽象接口、`GiteeSyncProvider`、`SyncDiffEngine` 三方差异与冲突状态机、`SyncEngine`
+  - `ets/services/sync/`：`SyncProvider` 抽象接口、Gitee、GitHub、GitCode、GitLab 四个平台的实现、`SyncDiffEngine` 三方差异与冲突状态机、`SyncEngine`
   - `resources/rawfile/renderer/`：由 `web-renderer/` 离线构建生成的渲染静态资源（零外网请求）
 - `web-renderer/`：离线 Markdown / KaTeX / Mermaid / Highlight.js / Canvas 2D 力导向图谱构建工程及 Vitest 自动化测试
 
@@ -19,7 +27,8 @@
 ### 1. 重建离线渲染引擎（修改 `web-renderer/` 后执行）
 ```powershell
 cd web-renderer
-npm install
+npm ci
+npm run typecheck
 npm run build
 npm test
 ```
@@ -30,4 +39,4 @@ npm test
 3. 手机开启「设置 → 关于手机（连续点击版本号 7 次）→ 系统和更新 → 开发人员选项 → USB 调试」，连接电脑并信任设备。
 4. 点击 `File → Project Structure → Signing Configs`，登录华为开发者账号并勾选 **Automatically generate signature**。
 5. 顶部设备栏选择你的真机，点击 **Run (▶)** 安装运行。
-6. 在 App 内点击 **设置 → Gitee 同步配置**，填入仓库地址与 Gitee 私人令牌（仅需勾选 `projects` 权限）即可同步你的知识库。
+6. 按上方说明配置 Git 同步，先测试连接并确认分支，再保存并同步。

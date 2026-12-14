@@ -5,6 +5,7 @@ import { renderMarkdown, type TocItem } from './markdown/renderer';
 
 export interface RenderPayload {
   markdown: string;
+  embeds?: { path: string; markdown: string }[];
   notePath: string;
   theme?: 'light' | 'dark';
   scrollToHeading?: string;
@@ -85,7 +86,7 @@ async function renderNote(raw: RenderPayload | string): Promise<void> {
   const root = document.getElementById('note-root');
   if (!root) return;
 
-  const rendered = renderMarkdown(payload.markdown || '', payload.notePath || '');
+  const rendered = renderMarkdown(payload.markdown || '', payload.notePath || '', payload.embeds);
   root.innerHTML = rendered.html;
 
   window.memoIsleBridge?.onTocReady?.(JSON.stringify(rendered.toc satisfies TocItem[]));

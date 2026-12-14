@@ -25,11 +25,19 @@ export class VaultManager {
     return VaultManager.instance;
   }
 
-  public init(context: common.UIAbilityContext): void {
+  public static activate(vault: VaultManager): void {
+    VaultManager.instance = vault;
+  }
+
+  public init(context: common.UIAbilityContext, root: string, welcome: boolean): void {
     this.filesDir = context.filesDir;
-    this.vaultRoot = `${this.filesDir}/${AppConstants.VAULT_DIR_NAME}`;
-    this.ensureDir(this.vaultRoot);
-    this.seedWelcomeNoteIfEmpty();
+    this.vaultRoot = root;
+    if (!fileIo.accessSync(root)) {
+      fileIo.mkdirSync(root, true);
+    }
+    if (welcome) {
+      this.seedWelcomeNoteIfEmpty();
+    }
   }
 
   public getFilesDir(): string {
@@ -430,12 +438,13 @@ export class VaultManager {
     return dirs.concat(files);
   }
 
-  public getDefaultWelcomeContent(): string {
+  public getDefaultWelcomeContent(legacy: boolean = false): string {
     return [
       '# 欢迎来到知屿（MemoIsle）',
       '',
       '> [!tip] 开始使用你的纯血鸿蒙知识库',
-      '> 点击右上角 **设置 → Gitee 同步配置**，填入你的 Gitee 仓库地址与私人令牌，即可一键拉取全部笔记。',
+      legacy ? '> 点击右上角 **设置 → Gitee 同步配置**，填入你的 Gitee 仓库地址与私人令牌，即可一键拉取全部笔记。' :
+        '> 点击右上角 **Git 同步配置** 连接远端。点击文件树下方的仓库名，可新建或切换知识库。',
       '',
       '## 核心特性预览',
       '- **默认阅读模式**：浏览笔记时不触发意外修改，远离双端同步冲突。',
@@ -460,7 +469,8 @@ export class VaultManager {
       return false;
     }
     try {
-      return this.readText(AppConstants.WELCOME_NOTE_PATH) === this.getDefaultWelcomeContent();
+      const body = this.readText(AppConstants.WELCOME_NOTE_PATH);
+      return body === this.getDefaultWelcomeContent() || body === this.getDefaultWelcomeContent(true);
     } catch {
       return false;
     }

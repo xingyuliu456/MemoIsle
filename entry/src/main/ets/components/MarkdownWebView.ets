@@ -5,6 +5,7 @@ import { promptAction } from '@kit.ArkUI';
 import { AppConstants } from '../common/Constants';
 import { PathUtils } from '../common/PathUtils';
 import { TocItem } from '../models/VaultModels';
+import { collectEmbeds, EmbeddedNote } from '../services/NoteEmbeds';
 import { VaultManager } from '../services/VaultManager';
 
 export interface WebLinkClickPayload {
@@ -15,6 +16,7 @@ export interface WebLinkClickPayload {
 
 interface WebRenderMessage {
   markdown: string;
+  embeds: EmbeddedNote[];
   notePath: string;
   theme: string;
   scrollToHeading: string;
@@ -85,6 +87,7 @@ class ReaderBridgeProxy {
 
 @Component
 export struct MarkdownWebView {
+  @Prop @Watch('onContentOrThemeChanged') version: number = 0;
   @Prop @Watch('onContentOrThemeChanged') markdown: string = '';
   @Prop @Watch('onContentOrThemeChanged') notePath: string = '';
   @Prop @Watch('onThemeChanged') isDark: boolean = false;
@@ -127,7 +130,10 @@ export struct MarkdownWebView {
   }
 
   private pushRenderToWeb(): void {
+    const vault = VaultManager.getInstance();
     const msg: WebRenderMessage = {
+      embeds: this.markdown.includes('![') ? collectEmbeds(this.notePath, this.markdown,
+        vault.listMarkdownFiles(), (path: string) => vault.readText(path)) : [],
       markdown: this.markdown,
       notePath: this.notePath,
       theme: this.isDark ? 'dark' : 'light',
@@ -167,7 +173,7 @@ export struct MarkdownWebView {
       }
     }
 
-    // 2. Serve local vault images/assets from sandbox filesDir/vault/
+    // 2. Serve local vault images/assets from the active sandbox
     if (url.startsWith(AppConstants.VAULT_ORIGIN)) {
       let rel = url.slice(AppConstants.VAULT_ORIGIN.length).split('?')[0].split('#')[0];
       try {
@@ -200,6 +206,7 @@ export struct MarkdownWebView {
     Web({ src: `${AppConstants.APP_ORIGIN}index.html`, controller: this.controller })
       .javaScriptAccess(true)
       .domStorageAccess(true)
+      .cacheMode(CacheMode.None)
       .zoomAccess(true)
       .javaScriptProxy({
         object: this.bridge!,

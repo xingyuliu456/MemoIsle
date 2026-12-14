@@ -5,6 +5,7 @@ import { UnusedAttachment } from '../models/VaultModels';
 import { VaultManager } from '../services/VaultManager';
 import { IndexService } from '../services/IndexService';
 import { SyncEngine } from '../services/sync/SyncEngine';
+import { VaultSession } from '../services/VaultSession';
 import { AppPrefsService } from '../services/AppPrefsService';
 
 interface ThemeOption {
@@ -150,7 +151,7 @@ struct SettingsPage {
 
             Row({ space: 10 }) {
               Column({ space: 3 }) {
-                Text('只读防误改模式（禁止编辑与推送）')
+                Text('当前仓库只读（禁止编辑与推送）')
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.getPalette().textPrimary)
@@ -164,8 +165,13 @@ struct SettingsPage {
               Toggle({ type: ToggleType.Switch, isOn: this.readOnlyMode })
                 .selectedColor(this.getPalette().accent)
                 .onChange((isOn: boolean) => {
-                  this.readOnlyMode = isOn;
-                  void AppPrefsService.setReadOnlyMode(isOn);
+                  const info = VaultSession.current();
+                  try {
+                    VaultSession.update(info.id, isOn, info.expanded);
+                  } catch {
+                    promptAction.showToast({ message: '暂时无法修改，请稍后再试' });
+                    return;
+                  }
                   promptAction.showToast({
                     message: isOn ? '已开启只读防误改模式' : '已恢复编辑与推送权限'
                   });
@@ -184,7 +190,7 @@ struct SettingsPage {
           Column({ space: 10 }) {
             Row() {
               Column({ space: 3 }) {
-                Text('Gitee 远程仓库')
+                Text('Git 远程仓库')
                   .fontSize(15)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.getPalette().textPrimary)
@@ -337,7 +343,7 @@ struct SettingsPage {
           // Group 4: About
           this.SectionTitle('关于')
           Column({ space: 4 }) {
-            Text('知屿（MemoIsle）v1.0.2')
+            Text('知屿（MemoIsle）v1.1.0')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)

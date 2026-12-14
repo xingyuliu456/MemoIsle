@@ -2,8 +2,8 @@ import { promptAction, router } from '@kit.ArkUI';
 import { AppConstants, StorageKeys } from '../common/Constants';
 import { ThemeManager, ThemePalette, ThemePreference } from '../common/ThemeManager';
 import { SyncConfig, SyncProgress } from '../models/SyncModels';
-import { SecretStore } from '../services/SecretStore';
-import { GiteeSyncProvider } from '../services/sync/GiteeSyncProvider';
+import { parseRepoUrl, tokenHint, endpoint } from '../services/sync/RepoAddress';
+import { VaultSession } from '../services/VaultSession';
 import { SyncEngine } from '../services/sync/SyncEngine';
 
 @Entry
@@ -12,6 +12,8 @@ struct SyncConfigPage {
   @StorageProp(StorageKeys.COLOR_MODE) colorMode: number = 0;
   @StorageProp(StorageKeys.THEME_PREF) themePref: ThemePreference = 'system';
 
+  private engine: SyncEngine = SyncEngine.getInstance();
+  @State mirror: string = '';
   @State repoUrl: string = '';
   @State branch: string = AppConstants.DEFAULT_BRANCH;
   @State tokenInput: string = '';
@@ -31,24 +33,26 @@ struct SyncConfigPage {
   aboutToAppear(): void {
     const cfg = SyncEngine.getInstance().getConfig();
     this.repoUrl = cfg.repoUrl;
+    this.mirror = cfg.provider === 'github' && cfg.apiBase !== 'https://api.github.com' ? cfg.apiBase || '' : '';
     this.branch = cfg.branch || AppConstants.DEFAULT_BRANCH;
     this.autoPull = cfg.autoPullOnForeground;
     void this.checkSavedToken();
   }
 
   private async checkSavedToken(): Promise<void> {
-    const saved = await SecretStore.getToken();
+    const saved = await this.engine.savedToken(this.engine.getConfig());
     this.hasSavedToken = saved.length > 0;
   }
 
   private buildConfigFromForm(): SyncConfig | null {
-    const parsed = GiteeSyncProvider.parseRepoUrl(this.repoUrl);
+    const parsed = parseRepoUrl(this.repoUrl, this.mirror);
     if (!parsed) {
-      promptAction.showToast({ message: '请输入合法的 Gitee 仓库链接，例如 https://gitee.com/用户名/仓库名.git' });
+      promptAction.showToast({ message: '请检查 HTTPS 仓库地址和 API 地址' });
       return null;
     }
     return {
-      provider: 'gitee',
+      provider: parsed.provider,
+      apiBase: parsed.apiBase,
       repoUrl: this.repoUrl.trim(),
       owner: parsed.owner,
       repo: parsed.repo,
@@ -57,11 +61,26 @@ struct SyncConfigPage {
     };
   }
 
-  private async resolveEffectiveToken(): Promise<string> {
+  private description(): string {
+    const parsed = parseRepoUrl(this.repoUrl, this.mirror);
+    return parsed ? `${tokenHint(parsed.provider)}\n${parsed.owner}/${parsed.repo}  →  ${parsed.apiBase}` :
+      '支持 Gitee、GitHub、GitCode 和 GitLab（含自建服务）';
+  }
+
+  private canReuse(): boolean {
+    const parsed = parseRepoUrl(this.repoUrl, this.mirror);
+    return !!parsed && this.hasSavedToken && parsed.apiBase === endpoint(this.engine.getConfig());
+  }
+
+  onBackPress(): boolean {
+    return this.isBusy;
+  }
+
+  private async resolveEffectiveToken(cfg: SyncConfig): Promise<string> {
     if (this.tokenInput.trim().length > 0) {
       return this.tokenInput.trim();
     }
-    return await SecretStore.getToken();
+    return await this.engine.savedToken(cfg);
   }
 
   private async handleTestConnection(): Promise<void> {
@@ -69,16 +88,17 @@ struct SyncConfigPage {
     if (!cfg) {
       return;
     }
-    const token = await this.resolveEffectiveToken();
+    this.isBusy = true;
+    const token = await this.resolveEffectiveToken(cfg);
     if (!token) {
-      promptAction.showToast({ message: '请填写 Gitee 私人令牌（Personal Access Token）' });
+      this.isBusy = false;
+      promptAction.showToast({ message: '请为当前地址填写私人令牌（Personal Access Token）' });
       return;
     }
-    this.isBusy = true;
     this.suggestedBranch = '';
-    this.statusMessage = '正在连接 Gitee 并校验分支...';
+    this.statusMessage = '正在连接远端并校验分支...';
     try {
-      const info = await SyncEngine.getInstance().testConnection(cfg, token);
+      const info = await this.engine.testConnection(cfg, token);
       this.statusMessage = info.branchExists
         ? `连接成功：${info.summary}`
         : `分支不匹配：${info.summary}`;
@@ -99,19 +119,20 @@ struct SyncConfigPage {
     if (!cfg) {
       return;
     }
-    const token = await this.resolveEffectiveToken();
+    this.isBusy = true;
+    const token = await this.resolveEffectiveToken(cfg);
     if (!token) {
-      promptAction.showToast({ message: '请填写 Gitee 私人令牌' });
+      this.isBusy = false;
+      promptAction.showToast({ message: '请为当前地址填写私人令牌' });
       return;
     }
-    this.isBusy = true;
     this.suggestedBranch = '';
     this.progressValue = 0;
     this.progressTotal = 1;
     this.statusMessage = '正在保存配置并校验分支...';
 
     try {
-      const check = await SyncEngine.getInstance().testConnection(cfg, token);
+      const check = await this.engine.testConnection(cfg, token);
       if (!check.branchExists) {
         this.suggestedBranch = check.defaultBranch;
         this.statusMessage = `无法同步：远端不存在分支 "${cfg.branch}"，远端默认分支为 "${check.defaultBranch}"。请点击下方切换分支后再试。`;
@@ -119,10 +140,11 @@ struct SyncConfigPage {
       }
 
       this.statusMessage = '正在安全保存令牌与配置...';
-      await SyncEngine.getInstance().saveConfig(cfg, this.tokenInput.trim() || undefined);
+      await this.engine.saveConfig(cfg, token);
+      this.tokenInput = '';
       this.hasSavedToken = true;
 
-      const res = await SyncEngine.getInstance().sync(false, (p: SyncProgress) => {
+      const res = await this.engine.sync(false, (p: SyncProgress) => {
         this.statusMessage = p.message;
         this.progressValue = p.completed;
         this.progressTotal = Math.max(1, p.total);
@@ -130,6 +152,8 @@ struct SyncConfigPage {
 
       if (res.errorMessage) {
         this.statusMessage = `同步失败：${res.errorMessage}`;
+      } else if (res.conflicts.length) {
+        this.statusMessage = `已保留 ${res.conflicts.length} 个冲突文件。请在可编辑模式下点击文件树的同步按钮处理。`;
       } else {
         this.statusMessage = `同步完成：拉取 ${res.pulledCount} 个文件，推送 ${res.pushedCount} 个文件（分支：${cfg.branch}）`;
         promptAction.showToast({ message: '仓库同步成功' });
@@ -154,9 +178,10 @@ struct SyncConfigPage {
         .width(36)
         .height(36)
         .backgroundColor(this.getPalette().surface)
+        .enabled(!this.isBusy)
         .onClick(() => router.back())
 
-        Text('Gitee 同步配置')
+        Text(`Git 同步 · ${VaultSession.current().name}`)
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.getPalette().textPrimary)
@@ -174,7 +199,7 @@ struct SyncConfigPage {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().accent)
-            Text('笔记仓库保存在应用专属沙箱中，无需公共存储权限；私人令牌通过系统 AssetStoreKit 加密保存，仅直连 Gitee 官方 API。')
+            Text('每个本地仓库独立保存笔记和令牌。自建服务或代理会收到令牌，请核对下方 API 地址。令牌优先存入系统安全存储，不可用时回退至本机应用沙箱。')
               .fontSize(12)
               .fontColor(this.getPalette().textSecondary)
           }
@@ -185,7 +210,7 @@ struct SyncConfigPage {
           .backgroundColor(this.getPalette().surface)
 
           Column({ space: 6 }) {
-            Text('Gitee 仓库地址')
+            Text('Git 仓库地址')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)
@@ -200,13 +225,32 @@ struct SyncConfigPage {
               .borderRadius(10)
               .onChange((val: string) => {
                 this.repoUrl = val;
+                this.mirror = '';
+                this.tokenInput = '';
+                this.statusMessage = '';
+                this.suggestedBranch = '';
               })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
 
+          if (parseRepoUrl(this.repoUrl)?.provider === 'github') {
+            Column({ space: 6 }) {
+              Text('GitHub API 代理（可选，仅填写可信的 HTTPS 地址）')
+                .fontSize(13).fontColor(this.getPalette().textPrimary)
+              TextInput({ text: this.mirror, placeholder: '默认 https://api.github.com' })
+                .height(44).fontSize(14).fontColor(this.getPalette().textPrimary)
+                .backgroundColor(this.getPalette().surface).borderRadius(10)
+                .onChange((value: string) => {
+                  this.mirror = value;
+                  this.tokenInput = '';
+                  this.statusMessage = '';
+                })
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }
+
           Column({ space: 6 }) {
-            Text('目标分支名称（请与 Gitee 网页端实际分支一致，如 main 或 master）')
+            Text('目标分支名称')
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)
@@ -225,13 +269,13 @@ struct SyncConfigPage {
           .alignItems(HorizontalAlign.Start)
 
           Column({ space: 6 }) {
-            Text('Gitee 私人令牌（Personal Access Token，需勾选 projects 权限）')
+            Text(this.description())
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)
             TextInput({
               text: this.tokenInput,
-              placeholder: this.hasSavedToken ? '已安全保存令牌（留空则保持不变）' : '请输入 Gitee 私人令牌'
+              placeholder: this.canReuse() ? '已保存令牌，留空沿用' : '请输入当前服务的私人令牌'
             })
               .type(InputType.Password)
               .height(44)
@@ -325,6 +369,7 @@ struct SyncConfigPage {
           }
           .width('100%')
         }
+        .enabled(!this.isBusy)
         .padding(16)
       }
       .layoutWeight(1)

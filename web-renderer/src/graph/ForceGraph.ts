@@ -125,11 +125,14 @@ export class ForceGraph {
   }
 
   public resetView(): void {
+    this.selectedNode = null;
+    this.onNodeHover(null);
     this.fitToView();
     this.draw();
   }
 
   public setData(payload: GraphPayload): void {
+    this.onNodeHover(null);
     this.theme = payload.theme ?? this.theme;
     this.activeNodeId = payload.activeNodeId ?? '';
     this.searchQuery = (payload.searchQuery ?? '').trim().toLowerCase();
@@ -194,7 +197,7 @@ export class ForceGraph {
     // Synchronously pre-warm layout so the first frame opens spacious & settled
     this.prewarmSimulation(this.nodes.length > 60 ? 155 : 100);
 
-    this.selectedNode = this.activeNodeId ? nodeMap.get(this.activeNodeId) ?? null : null;
+    this.selectedNode = !this.isGlobalMode && this.activeNodeId ? nodeMap.get(this.activeNodeId) ?? null : null;
     this.fitToView();
     this.alpha = 0.1;
     this.draw();
@@ -409,16 +412,20 @@ export class ForceGraph {
   private findNodeAt(sx: number, sy: number): SimNode | null {
     const { x, y } = this.screenToWorld(sx, sy);
     const hitPad = 14 / this.scale;
+    let closest: SimNode | null = null;
+    let best = Infinity;
     for (let i = this.nodes.length - 1; i >= 0; i--) {
       const n = this.nodes[i];
       const dx = n.x - x;
       const dy = n.y - y;
       const r = n.radius + hitPad;
-      if (dx * dx + dy * dy <= r * r) {
-        return n;
+      const distance = dx * dx + dy * dy;
+      if (distance <= r * r && distance < best) {
+        best = distance;
+        closest = n;
       }
     }
-    return null;
+    return closest;
   }
 
   private bindEvents(): void {
@@ -607,6 +614,10 @@ export class ForceGraph {
     this.alpha *= decay;
   }
 
+  private drawRadius(node: SimNode): number {
+    return Math.max((1.7 + Math.min(3, Math.sqrt(node.deg) * 0.36)) / this.scale, node.radius);
+  }
+
   private draw(): void {
     const rect = this.canvas.getBoundingClientRect();
     const ctx = this.ctx;
@@ -637,18 +648,18 @@ export class ForceGraph {
       ctx.beginPath();
       ctx.moveTo(e.a.x, e.a.y);
       ctx.lineTo(e.b.x, e.b.y);
-      ctx.lineWidth = isHighlighted ? 1.8 / this.scale : 0.75 / this.scale;
+      ctx.lineWidth = isHighlighted ? 0.95 / this.scale : 0.5 / this.scale;
       ctx.strokeStyle = isHighlighted
         ? isDark
-          ? 'rgba(91, 181, 176, 0.88)'
-          : 'rgba(46, 111, 109, 0.82)'
+          ? 'rgba(91, 181, 176, 0.58)'
+          : 'rgba(46, 111, 109, 0.54)'
         : isDark
         ? dimmed
-          ? 'rgba(155, 163, 171, 0.11)'
-          : 'rgba(155, 163, 171, 0.26)'
+          ? 'rgba(155, 163, 171, 0.08)'
+          : 'rgba(155, 163, 171, 0.18)'
         : dimmed
-        ? 'rgba(101, 109, 118, 0.1)'
-        : 'rgba(101, 109, 118, 0.24)';
+        ? 'rgba(101, 109, 118, 0.08)'
+        : 'rgba(101, 109, 118, 0.17)';
       ctx.stroke();
     }
 
@@ -661,92 +672,70 @@ export class ForceGraph {
       const dimmed =
         (Boolean(this.searchQuery) && !matchesSearch) || (Boolean(focusNode) && !neighbors.has(node.id));
 
-      ctx.globalAlpha = dimmed ? 0.18 : 1;
+      const radius = this.drawRadius(node);
+      ctx.globalAlpha = dimmed ? 0.36 : 1;
 
       if (node.id === this.activeNodeId || node === focusNode) {
         ctx.beginPath();
-        ctx.arc(node.x, node.y, node.radius + 4 / this.scale, 0, Math.PI * 2);
+        ctx.arc(node.x, node.y, radius + 2 / this.scale, 0, Math.PI * 2);
         ctx.fillStyle = isDark ? 'rgba(91, 181, 176, 0.24)' : 'rgba(46, 111, 109, 0.2)';
         ctx.fill();
       }
 
       ctx.beginPath();
-      ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+      ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
       ctx.fillStyle = node.resolvedColor;
       ctx.fill();
 
       if (node.id === this.activeNodeId || node === focusNode) {
-        ctx.lineWidth = 2.0 / this.scale;
+        ctx.lineWidth = 1.0 / this.scale;
         ctx.strokeStyle = isDark ? '#FFFFFF' : '#1F2328';
         ctx.stroke();
       }
     }
 
-    // Draw labels in screen-readable size with simple collision culling
-    ctx.globalAlpha = 1;
-    const showAllLabels = this.scale >= 0.72 || this.nodes.length <= 45;
-    const fontPx = Math.max(10, Math.min(13, 11.5)) / this.scale;
+    ctx.restore();
+
+    // Draw in screen space so text measurements and collision boxes use the same units.
+    const fade = Math.max(0, Math.min(1, (this.scale - 0.26) / 0.14));
+    if (!fade && !focusNode && !this.searchQuery) return;
+    ctx.save();
+    const fontPx = Math.min(11.5, 7 + this.scale * 4);
     ctx.font = `${fontPx}px "HarmonyOS Sans SC", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-
-    const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    const labelCandidates = this.nodes
-      .filter((node) => {
-        const matchesSearch =
-          Boolean(this.searchQuery) &&
-          (node.label.toLowerCase().includes(this.searchQuery) ||
-            node.folder.toLowerCase().includes(this.searchQuery));
-        const isPriority =
-          node.id === this.activeNodeId ||
-          node === focusNode ||
-          matchesSearch ||
-          (this.scale >= 0.36 && node.deg >= 6);
-        return showAllLabels || isPriority;
-      })
-      .sort((a, b) => {
-        const score = (x: SimNode): number =>
-          (x === focusNode ? 1000 : 0) + (x.id === this.activeNodeId ? 500 : 0) + x.deg;
-        return score(b) - score(a);
-      });
-
-    for (const node of labelCandidates) {
-      const matchesSearch =
-        !this.searchQuery ||
-        node.label.toLowerCase().includes(this.searchQuery) ||
-        node.folder.toLowerCase().includes(this.searchQuery);
-      const dimmed =
-        (Boolean(this.searchQuery) && !matchesSearch) || (Boolean(focusNode) && !neighbors.has(node.id));
-      if (dimmed) continue;
-
-      const textW = Math.min(130, node.label.length * 10 + 12) / this.scale;
-      const textH = 15 / this.scale;
-      const ly = node.y + node.radius + 3 / this.scale;
-      const box = {
-        x1: node.x - textW / 2,
-        y1: ly,
-        x2: node.x + textW / 2,
-        y2: ly + textH
-      };
-
-      const isMustShow = node.id === this.activeNodeId || node === focusNode;
-      if (!isMustShow) {
-        let overlaps = false;
-        for (const prev of placedBoxes) {
-          if (box.x1 < prev.x2 && box.x2 > prev.x1 && box.y1 < prev.y2 && box.y2 > prev.y1) {
-            overlaps = true;
-            break;
-          }
-        }
-        if (overlaps) continue;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = isDark ? '#16181A' : '#FAF8F5';
+    ctx.fillStyle = isDark ? '#E6E3DC' : '#1F2328';
+    ctx.lineWidth = 2.5;
+    const dots = this.nodes.map(n => ({
+      x: n.x * this.scale + this.offsetX,
+      y: n.y * this.scale + this.offsetY,
+      r: this.drawRadius(n) * this.scale + 1
+    }));
+    const placed: Array<{ x: number; y: number; half: number }> = [];
+    const priority = (n: SimNode) => n === focusNode ? Infinity : n.id === this.activeNodeId ? 10000 : n.deg;
+    const candidates = this.nodes.filter(n => {
+      if (n === focusNode) return true;
+      if (this.searchQuery) {
+        return n.label.toLowerCase().includes(this.searchQuery) || n.folder.toLowerCase().includes(this.searchQuery);
       }
-
-      placedBoxes.push(box);
-      ctx.fillStyle = isDark ? 'rgba(230, 227, 220, 0.92)' : 'rgba(31, 35, 40, 0.9)';
-      ctx.fillText(node.label, node.x, ly);
+      return fade > 0 && (!focusNode || neighbors.has(n.id));
+    }).sort((a, b) => priority(b) - priority(a));
+    for (const node of candidates) {
+      const x = node.x * this.scale + this.offsetX;
+      const y = (node.y + this.drawRadius(node)) * this.scale + this.offsetY + 3;
+      if (x < 0 || x > rect.width || y < 0 || y > rect.height) continue;
+      const half = ctx.measureText(node.label).width / 2 + 3;
+      const cx = Math.max(half, Math.min(rect.width - half, x));
+      if (!this.searchQuery && node !== focusNode && dots.some(dot =>
+        Math.abs(cx - dot.x) < half + dot.r && y < dot.y + dot.r && y + fontPx > dot.y - dot.r)) continue;
+      if (placed.some(b => Math.abs(y - b.y) < fontPx + 3 && Math.abs(cx - b.x) < half + b.half)) continue;
+      placed.push({ x: cx, y, half });
+      ctx.globalAlpha = this.searchQuery || node === focusNode ? 1 : fade * 0.86;
+      ctx.strokeText(node.label, cx, y);
+      ctx.fillText(node.label, cx, y);
     }
-
-    ctx.globalAlpha = 1;
     ctx.restore();
   }
 }

@@ -29,8 +29,8 @@ export class LinkParser {
     const lines = cleaned.split(/\r?\n/);
     const links: ParsedLink[] = [];
 
-    const wikiRe = /(?<!!)\[\[([^\]\r\n]+)\]\]/g;
-    const mdRe = /(?<!!)\[([^\]]+)\]\(([^)\r\n]+)\)/g;
+    const wikiRe = /!?\[\[([^\]\r\n]+)\]\]/g;
+    const mdRe = /!?\[([^\]]*)\]\((<[^>\r\n]+>|(?:[^()\r\n]|\([^()\r\n]*\))+)\)/g;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -48,7 +48,7 @@ export class LinkParser {
         const target = (hashIdx === -1 ? rawTarget : rawTarget.slice(0, hashIdx)).trim();
         const heading = (hashIdx === -1 ? '' : rawTarget.slice(hashIdx + 1)).trim();
 
-        if (target.length > 0) {
+        if (target.length > 0 && !(wm[0].startsWith('!') && /\.(png|jpe?g|gif|webp|svg|bmp|avif|pdf|mp[34]|wav)$/i.test(target))) {
           links.push({
             rawLink: wm[0],
             target,
@@ -66,12 +66,12 @@ export class LinkParser {
       let mm: RegExpExecArray | null = mdRe.exec(line);
       while (mm !== null) {
         const label = mm[1].trim();
-        const href = mm[2].trim();
+        const href = mm[2].trim().replace(/\s+["'][^"']*["']$/, '').replace(/^<|>$/g, '');
         if (href && !/^(https?:|mailto:|tel:|#)/i.test(href)) {
           const hashIdx = href.indexOf('#');
           const rawPath = (hashIdx === -1 ? href : href.slice(0, hashIdx)).trim();
           const rawHeading = (hashIdx === -1 ? '' : href.slice(hashIdx + 1)).trim();
-          if (rawPath && (rawPath.toLowerCase().endsWith('.md') || !rawPath.includes('.'))) {
+          if (rawPath && (rawPath.toLowerCase().endsWith('.md') || (!mm[0].startsWith('!') && !rawPath.includes('.')))) {
             const resolved = PathUtils.resolveRelative(sourceNotePath, rawPath);
             let decodedHeading = rawHeading;
             try {
@@ -105,7 +105,7 @@ export class LinkParser {
     let m: RegExpExecArray | null = mdImgRe.exec(markdown);
     while (m !== null) {
       const src = m[1].trim().split(' ')[0];
-      if (src && !/^(https?:|data:)/i.test(src)) {
+      if (src && !/^(https?:|data:)/i.test(src) && !/\.md(#|$)/i.test(src)) {
         refs.push(PathUtils.resolveRelative(sourceNotePath, src));
       }
       m = mdImgRe.exec(markdown);
@@ -123,7 +123,7 @@ export class LinkParser {
     m = htmlImgRe.exec(markdown);
     while (m !== null) {
       const src = m[1].trim();
-      if (src && !/^(https?:|data:)/i.test(src)) {
+      if (src && !/^(https?:|data:)/i.test(src) && !/\.md(#|$)/i.test(src)) {
         refs.push(PathUtils.resolveRelative(sourceNotePath, src));
       }
       m = htmlImgRe.exec(markdown);
