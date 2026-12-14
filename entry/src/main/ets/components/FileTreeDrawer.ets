@@ -131,45 +131,49 @@ export struct FileTreeDrawer {
     }
   }
 
-  build() {
-    Column() {
-      // Top Minimal Global Search Bar + Close
+  @Builder
+  FileTreeTitle() {
+    // Top Minimal Global Search Bar + Close
+    Row({ space: 8 }) {
       Row({ space: 8 }) {
-        Row({ space: 8 }) {
-          Image($r('app.media.ic_search'))
-            .width(16)
-            .height(16)
-            .fillColor(this.palette.textSecondary)
-          Text('全局搜索笔记、标题与正文...')
-            .fontSize(14)
-            .fontColor(this.palette.textSecondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-        }
-        .height(38)
-        .padding({ left: 12, right: 12 })
-        .borderRadius(19)
-        .attributeModifier(new GlassSurface<RowAttribute>(this.palette))
-        .layoutWeight(1)
-        .onClick(() => this.onOpenSearch())
-
-        if (this.showCloseButton) {
-          Button({ type: ButtonType.Circle }) {
-            Image($r('app.media.ic_close'))
-              .width(17)
-              .height(17)
-              .fillColor(this.palette.textPrimary)
-          }
-          .width(38)
-          .height(38)
-          .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
-          .onClick(() => this.onCloseDrawer())
-        }
+        Image($r('app.media.ic_search'))
+          .width(16)
+          .height(16)
+          .fillColor(this.palette.textSecondary)
+        Text('全局搜索笔记、标题与正文...')
+          .fontSize(14)
+          .fontColor(this.palette.textSecondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
       }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 10 })
+      .height(38)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(19)
+      .attributeModifier(new GlassSurface<RowAttribute>(this.palette))
+      .layoutWeight(1)
+      .onClick(() => this.onOpenSearch())
 
+      if (this.showCloseButton) {
+        Button({ type: ButtonType.Circle }) {
+          Image($r('app.media.ic_close'))
+            .width(17)
+            .height(17)
+            .fillColor(this.palette.textPrimary)
+        }
+        .width(38)
+        .height(38)
+        .buttonStyle(ButtonStyleMode.NORMAL)
+        .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
+        .onClick(() => this.onCloseDrawer())
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 10 })
+  }
+
+  build() {
+    Navigation() {
       // Flattened Reactive File Tree List (instant updates on every create/rename/delete)
       if (this.nodes.length === 0) {
         Column() {
@@ -390,7 +394,8 @@ export struct FileTreeDrawer {
           }
           .width(44)
           .height(44)
-          .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
+          .buttonStyle(ButtonStyleMode.NORMAL)
+          .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette, 'footer'))
           .onClick(() => this.onOpenSettings())
         }
         .width('100%')
@@ -399,6 +404,9 @@ export struct FileTreeDrawer {
       .width('100%')
       .padding({ left: 14, right: 14, top: 8, bottom: 16 })
     }
+    .mode(NavigationMode.Stack)
+    .hideBackButton(true)
+    .title({ builder: this.FileTreeTitle, height: 60 })
     .width('100%')
     .height('100%')
     .backgroundColor(this.palette.bg)

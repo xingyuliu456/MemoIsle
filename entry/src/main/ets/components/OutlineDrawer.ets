@@ -1,3 +1,4 @@
+import { GlassSurface } from '../common/GlassSurface';
 import { LinkEdgeRecord, TocItem } from '../models/VaultModels';
 import { PathUtils } from '../common/PathUtils';
 import { ThemePalette } from '../common/ThemeManager';
@@ -41,14 +42,6 @@ export struct OutlineDrawer {
 
   aboutToAppear(): void {
     this.activeTab = this.initialTab;
-  }
-
-  private glassBg(): string {
-    return this.palette.isDark ? '#CC1F2327' : '#D9FFFFFF';
-  }
-
-  private glassBorder(): string {
-    return this.palette.isDark ? '#26FFFFFF' : '#18000000';
   }
 
   private hasChildren(index: number): boolean {
@@ -182,65 +175,67 @@ export struct OutlineDrawer {
     return -1;
   }
 
-  build() {
-    Column() {
-      // Top Single-File Search Bar (filters outline + searches note content)
-      Row({ space: 8 }) {
-        Row({ space: 6 }) {
-          Image($r('app.media.ic_search'))
-            .width(16)
-            .height(16)
-            .fillColor(this.palette.textSecondary)
-            .margin({ left: 10 })
+  @Builder
+  OutlineTitle() {
+    // Top Single-File Search Bar (filters outline + searches note content)
+    Row({ space: 8 }) {
+      Row({ space: 6 }) {
+        Image($r('app.media.ic_search'))
+          .width(16)
+          .height(16)
+          .fillColor(this.palette.textSecondary)
+          .margin({ left: 10 })
 
-          TextInput({ text: this.searchQuery, placeholder: '输入并搜索本文大纲或正文...' })
-            .height(38)
-            .fontSize(14)
-            .fontColor(this.palette.textPrimary)
-            .placeholderColor(this.palette.textSecondary)
-            .backgroundColor(Color.Transparent)
-            .layoutWeight(1)
-            .onChange((val: string) => {
-              this.searchQuery = val;
-            })
+        TextInput({ text: this.searchQuery, placeholder: '输入并搜索本文大纲或正文...' })
+          .height(38)
+          .fontSize(14)
+          .fontColor(this.palette.textPrimary)
+          .placeholderColor(this.palette.textSecondary)
+          .backgroundColor(Color.Transparent)
+          .layoutWeight(1)
+          .onChange((val: string) => {
+            this.searchQuery = val;
+          })
 
-          if (this.searchQuery.length > 0) {
-            Button({ type: ButtonType.Circle }) {
-              Image($r('app.media.ic_close'))
-                .width(13)
-                .height(13)
-                .fillColor(this.palette.textSecondary)
-            }
-            .width(26)
-            .height(26)
-            .margin({ right: 6 })
-            .backgroundColor(this.palette.surface)
-            .onClick(() => {
-              this.searchQuery = '';
-            })
+        if (this.searchQuery.length > 0) {
+          Button({ type: ButtonType.Circle }) {
+            Image($r('app.media.ic_close'))
+              .width(13)
+              .height(13)
+              .fillColor(this.palette.textSecondary)
           }
+          .width(26)
+          .height(26)
+          .margin({ right: 6 })
+          .backgroundColor(this.palette.surface)
+          .onClick(() => {
+            this.searchQuery = '';
+          })
         }
-        .height(38)
-        .borderRadius(19)
-        .backgroundColor(this.glassBg())
-        .border({ width: 0.6, color: this.glassBorder() })
-        .layoutWeight(1)
-
-        Button({ type: ButtonType.Circle }) {
-          Image($r('app.media.ic_close'))
-            .width(17)
-            .height(17)
-            .fillColor(this.palette.textPrimary)
-        }
-        .width(38)
-        .height(38)
-        .backgroundColor(this.glassBg())
-        .border({ width: 0.6, color: this.glassBorder() })
-        .onClick(() => this.onCloseDrawer())
       }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 10 })
+      .height(38)
+      .borderRadius(19)
+      .attributeModifier(new GlassSurface<RowAttribute>(this.palette))
+      .layoutWeight(1)
 
+      Button({ type: ButtonType.Circle }) {
+        Image($r('app.media.ic_close'))
+          .width(17)
+          .height(17)
+          .fillColor(this.palette.textPrimary)
+      }
+      .width(38)
+      .height(38)
+      .buttonStyle(ButtonStyleMode.NORMAL)
+      .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
+      .onClick(() => this.onCloseDrawer())
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 10 })
+  }
+
+  build() {
+    Navigation() {
       // Main Content Area
       if (this.activeTab === 0) {
         Scroll() {
@@ -510,15 +505,7 @@ export struct OutlineDrawer {
         .width('100%')
         .padding({ left: 6, right: 6, top: 4, bottom: 4 })
         .borderRadius(22)
-        .backgroundColor(this.glassBg())
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-        .border({ width: 0.6, color: this.glassBorder() })
-        .shadow({
-          radius: 16,
-          color: this.palette.isDark ? '#40000000' : '#14000000',
-          offsetX: 0,
-          offsetY: 4
-        })
+        .attributeModifier(new GlassSurface<RowAttribute>(this.palette, 'bar'))
 
         // Current Note Title & Word Count Footer
         Column({ space: 2 }) {
@@ -539,6 +526,9 @@ export struct OutlineDrawer {
       .width('100%')
       .padding({ left: 14, right: 14, top: 8, bottom: 16 })
     }
+    .mode(NavigationMode.Stack)
+    .hideBackButton(true)
+    .title({ builder: this.OutlineTitle, height: 60 })
     .width('100%')
     .height('100%')
     .backgroundColor(this.palette.bg)

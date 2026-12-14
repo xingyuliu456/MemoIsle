@@ -12,10 +12,16 @@ export struct VaultPicker {
   @State name: string = '';
   @State newReadOnly: boolean = false;
   @State busy: boolean = false;
+  onBusyChange: (busy: boolean) => void = () => {};
   @State message: string = '';
 
+  private setBusy(value: boolean): void {
+    this.busy = value;
+    this.onBusyChange(value);
+  }
+
   private async select(id: string): Promise<void> {
-    this.busy = true;
+    this.setBusy(true);
     this.message = '';
     try {
       const target = id || VaultSession.create(this.name, this.newReadOnly);
@@ -26,12 +32,12 @@ export struct VaultPicker {
       this.items = VaultSession.list();
       this.message = err instanceof Error ? err.message : '打开失败，请稍后重试';
     } finally {
-      this.busy = false;
+      this.setBusy(false);
     }
   }
 
   private async remove(id: string): Promise<void> {
-    this.busy = true;
+    this.setBusy(true);
     try {
       await VaultSession.remove(getContext(this) as common.UIAbilityContext, id);
       this.items = VaultSession.list();
@@ -39,7 +45,7 @@ export struct VaultPicker {
     } catch {
       this.message = '删除未完成，请重试';
     } finally {
-      this.busy = false;
+      this.setBusy(false);
     }
   }
 

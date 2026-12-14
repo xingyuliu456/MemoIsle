@@ -103,8 +103,10 @@ struct Index {
   private manageVaults(): void {
     this.flushPendingEdit();
     this.isEditMode = false;
+    let busy = false;
     this.vaultDialog = new CustomDialogController({
       builder: VaultPicker({
+        onBusyChange: (value: boolean) => { busy = value; },
         palette: this.getPalette(),
         onSwitched: () => {
           this.vaultName = VaultSession.current().name;
@@ -120,7 +122,12 @@ struct Index {
           this.showSidebar = true;
         }
       }),
-      autoCancel: false,
+      autoCancel: true,
+      onWillDismiss: (action: DismissDialogAction) => {
+        if (!busy) {
+          action.dismiss();
+        }
+      },
       customStyle: true
     });
     this.vaultDialog.open();
@@ -672,93 +679,100 @@ struct Index {
   }
 
   @Builder
-  MainWorkspacePane() {
-    Column() {
-      // Top Navigation Bar with subtle HarmonyOS translucent glass material
-      Row({ space: 6 }) {
-        // Left: Open full-screen file browser
-        Button({ type: ButtonType.Circle }) {
-          Image($r('app.media.ic_menu'))
-            .width(24)
-            .height(24)
-            .fillColor(this.getPalette().textPrimary)
-        }
-        .width(42)
-        .height(42)
-        .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
-        .onClick(() => {
-          this.setSidebarVisible(!this.showSidebar);
-        })
+  WorkspaceTitle() {
+    // Top Navigation Bar with subtle HarmonyOS translucent glass material
+    Row({ space: 6 }) {
+      // Left: Open full-screen file browser
+      Button({ type: ButtonType.Circle }) {
+        Image($r('app.media.ic_menu'))
+          .width(24)
+          .height(24)
+          .fillColor(this.getPalette().textPrimary)
+      }
+      .width(42)
+      .height(42)
+      .buttonStyle(ButtonStyleMode.NORMAL)
+      .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
+      .onClick(() => {
+        this.setSidebarVisible(!this.showSidebar);
+      })
 
-        // Center: Note Title & Folder Path
-        Column() {
-          Text(this.activeNotePath ? PathUtils.stem(this.activeNotePath) : '知屿')
-            .fontSize(16)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.getPalette().textPrimary)
+      // Center: Note Title & Folder Path
+      Column() {
+        Text(this.activeNotePath ? PathUtils.stem(this.activeNotePath) : '知屿')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.getPalette().textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.activeNotePath) {
+          Text(PathUtils.dirname(this.activeNotePath) || '根目录')
+            .fontSize(11)
+            .fontColor(this.getPalette().textSecondary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.activeNotePath) {
-            Text(PathUtils.dirname(this.activeNotePath) || '根目录')
-              .fontSize(11)
-              .fontColor(this.getPalette().textSecondary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
         }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
 
-        // Right 1: Quick Outline / Single-File Search button
+      // Right 1: Quick Outline / Single-File Search button
+      Button({ type: ButtonType.Circle }) {
+        Image($r('app.media.ic_outline'))
+          .width(23)
+          .height(23)
+          .fillColor(this.getPalette().textPrimary)
+      }
+      .width(42)
+      .height(42)
+      .buttonStyle(ButtonStyleMode.NORMAL)
+      .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
+      .onClick(() => {
+        this.setOutlineVisible(true, 0);
+      })
+
+      // Right 2: Book / Pen icon toggle (hidden in Read-Only Lock Mode)
+      if (this.activeNotePath && !this.readOnlyMode) {
         Button({ type: ButtonType.Circle }) {
-          Image($r('app.media.ic_outline'))
+          Image(this.isEditMode ? $r('app.media.ic_read_book') : $r('app.media.ic_edit_pen'))
             .width(23)
             .height(23)
-            .fillColor(this.getPalette().textPrimary)
+            .fillColor(this.getPalette().accent)
         }
         .width(42)
         .height(42)
-        .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
+        .buttonStyle(ButtonStyleMode.NORMAL)
+        .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette(), 'accent'))
         .onClick(() => {
-          this.setOutlineVisible(true, 0);
-        })
-
-        // Right 2: Book / Pen icon toggle (hidden in Read-Only Lock Mode)
-        if (this.activeNotePath && !this.readOnlyMode) {
-          Button({ type: ButtonType.Circle }) {
-            Image(this.isEditMode ? $r('app.media.ic_read_book') : $r('app.media.ic_edit_pen'))
-              .width(23)
-              .height(23)
-              .fillColor(this.getPalette().accent)
+          if (this.isEditMode) {
+            this.flushPendingEdit();
           }
-          .width(42)
-          .height(42)
-          .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette(), 'accent'))
-          .onClick(() => {
-            if (this.isEditMode) {
-              this.flushPendingEdit();
-            }
-            this.isEditMode = !this.isEditMode;
-          })
-        }
-
-        // Right 3: More menu
-        Button({ type: ButtonType.Circle }) {
-          Image($r('app.media.ic_more'))
-            .width(24)
-            .height(24)
-            .fillColor(this.getPalette().textPrimary)
-        }
-        .width(42)
-        .height(42)
-        .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
-        .bindMenu(this.MoreOptionsMenu())
+          this.isEditMode = !this.isEditMode;
+        })
       }
-      .width('100%')
-      .height(60)
-      .padding({ left: 8, right: 8 })
-      .backgroundColor(this.getPalette().bg)
 
+      // Right 3: More menu
+      Button({ type: ButtonType.Circle }) {
+        Image($r('app.media.ic_more'))
+          .width(24)
+          .height(24)
+          .fillColor(this.getPalette().textPrimary)
+      }
+      .width(42)
+      .height(42)
+      .buttonStyle(ButtonStyleMode.NORMAL)
+      .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
+      .bindMenu(this.MoreOptionsMenu())
+    }
+    .width('100%')
+    .height(60)
+    .padding({ left: 8, right: 8 })
+    .backgroundColor(this.getPalette().bg)
+  }
+
+  @Builder
+  MainWorkspacePane() {
+    Navigation() {
       Divider().color(this.getPalette().border)
 
       // Sync progress strip
@@ -822,7 +836,11 @@ struct Index {
       }
       .layoutWeight(1)
       .width('100%')
+      .clip(true)
     }
+    .mode(NavigationMode.Stack)
+    .hideBackButton(true)
+    .title({ builder: this.WorkspaceTitle, height: 60 })
     .width('100%')
     .height('100%')
     .backgroundColor(this.getPalette().bg)
@@ -941,6 +959,8 @@ struct Index {
             }
             .width('100%')
             .height('100%')
+            .backgroundColor(this.getPalette().bg)
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             .transition(TransitionEffect.move(TransitionEdge.START))
           }
         }
@@ -977,6 +997,8 @@ struct Index {
             }
             .width(320)
             .height('100%')
+            .backgroundColor(this.getPalette().bg)
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
             .transition(TransitionEffect.move(TransitionEdge.END))
           }
           .width('100%')
@@ -1002,6 +1024,8 @@ struct Index {
           }
           .width('100%')
           .height('100%')
+          .backgroundColor(this.getPalette().bg)
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
           .transition(TransitionEffect.move(TransitionEdge.END))
         }
       }

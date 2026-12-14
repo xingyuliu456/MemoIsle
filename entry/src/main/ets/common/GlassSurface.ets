@@ -4,11 +4,13 @@ import { ThemePalette } from './ThemeManager';
 
 // Set only systemMaterial on supported devices. Explicit blur, border, shadow
 // or background overrides can mask the system's immersive light settings.
+type GlassKind = 'button' | 'accent' | 'bar' | 'footer';
+
 export class GlassSurface<T extends CommonMethod<T>> implements AttributeModifier<T> {
   private palette: ThemePalette;
-  private kind: 'button' | 'accent' | 'bar';
+  private kind: GlassKind;
 
-  constructor(palette: ThemePalette, kind: 'button' | 'accent' | 'bar' = 'button') {
+  constructor(palette: ThemePalette, kind: GlassKind = 'button') {
     this.palette = palette;
     this.kind = kind;
   }
@@ -16,16 +18,17 @@ export class GlassSurface<T extends CommonMethod<T>> implements AttributeModifie
   applyNormalAttribute(instance: T): void {
     const bar = this.kind === 'bar';
     const accent = this.kind === 'accent';
-    if (deviceInfo.sdkApiVersion >= 26 && uiMaterial.isImmersiveMaterialSupported()) {
+    // Only title descendants are eligible here. Footer controls outside a
+    // Tabs bar must always supply their own non-emphasized fallback.
+    if (!bar && this.kind !== 'footer' && deviceInfo.sdkApiVersion >= 26 &&
+      uiMaterial.isImmersiveMaterialSupported() && uiMaterial.getMaterialInfo().state !== uiMaterial.MaterialState.DISABLE) {
       const options: uiMaterial.ImmersiveOptions = {
         style: uiMaterial.ImmersiveStyle.REGULAR,
-        interactive: !bar,
+        interactive: true,
+        lightEffect: {},
         applyShadow: true,
         materialColor: accent ? this.palette.accentSoft : undefined
       };
-      if (!bar) {
-        options.lightEffect = {};
-      }
       instance.systemMaterial(new uiMaterial.ImmersiveMaterial(options));
       return;
     }
