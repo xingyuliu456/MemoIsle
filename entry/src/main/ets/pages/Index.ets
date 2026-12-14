@@ -34,6 +34,7 @@ struct Index {
   @StorageProp(StorageKeys.VAULT_VERSION) @Watch('refreshTree') vaultVersion: number = 0;
 
   @StorageProp(StorageKeys.READER_VERSION) @Watch('reloadReader') readerVersion: number = 0;
+  @State vaultId: string = VaultSession.current().id;
   @State vaultName: string = VaultSession.current().name;
   @State @Watch('saveExpansion') expandedFolders: string[] = VaultSession.current().expanded.slice();
   private vaultDialog: CustomDialogController | null = null;
@@ -109,6 +110,7 @@ struct Index {
         onBusyChange: (value: boolean) => { busy = value; },
         palette: this.getPalette(),
         onSwitched: () => {
+          this.vaultId = VaultSession.current().id;
           this.vaultName = VaultSession.current().name;
           this.expandedFolders = VaultSession.current().expanded.slice();
           this.noteContent = '';
@@ -273,6 +275,7 @@ struct Index {
     }
     try {
       this.noteContent = vault.readText(relPath);
+      VaultSession.rememberView(VaultSession.current().id, relPath);
       void this.refreshLinksForActiveNote();
     } catch {
       this.noteContent = '';
@@ -873,6 +876,7 @@ struct Index {
               FileTreeDrawer({
                 nodes: this.treeNodes,
                 expandedFolders: $expandedFolders,
+                vaultId: this.vaultId,
                 vaultName: this.vaultName,
                 onManageVaults: () => this.manageVaults(),
                 treeVersion: this.vaultVersion,
@@ -926,6 +930,7 @@ struct Index {
               FileTreeDrawer({
                 nodes: this.treeNodes,
                 expandedFolders: $expandedFolders,
+                vaultId: this.vaultId,
                 vaultName: this.vaultName,
                 onManageVaults: () => this.manageVaults(),
                 treeVersion: this.vaultVersion,

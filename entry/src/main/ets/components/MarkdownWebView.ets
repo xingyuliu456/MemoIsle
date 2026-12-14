@@ -27,6 +27,7 @@ class ReaderBridgeProxy {
   private onTocCb: (toc: TocItem[]) => void;
   private onSwipeBlockedCb: (blocked: boolean) => void;
   private onReadyCb: () => void;
+  private externalLink: (url: string) => void;
   private onDoneCb: (path: string) => void;
 
   constructor(
@@ -34,12 +35,14 @@ class ReaderBridgeProxy {
     onTocCb: (toc: TocItem[]) => void,
     onSwipeBlockedCb: (blocked: boolean) => void,
     onReadyCb: () => void,
+    externalLink: (url: string) => void,
     onDoneCb: (path: string) => void
   ) {
     this.onLinkCb = onLinkCb;
     this.onTocCb = onTocCb;
     this.onSwipeBlockedCb = onSwipeBlockedCb;
     this.onReadyCb = onReadyCb;
+    this.externalLink = externalLink;
     this.onDoneCb = onDoneCb;
   }
 
@@ -65,8 +68,11 @@ class ReaderBridgeProxy {
     this.onDoneCb(notePath);
   }
 
-  public onExternalLink(_url: string): void {
-    // External URL handling can open system browser if needed
+  public onExternalLink(url: string): void {
+    if (typeof url === 'string' && /^https?:\/\/[^\/?#\s@\\]+(?:[\/?#][^\s\\]*)?$/i.test(url) &&
+      !url.startsWith(AppConstants.APP_ORIGIN) && !url.startsWith(AppConstants.VAULT_ORIGIN)) {
+      setTimeout(() => this.externalLink(url), 0);
+    }
   }
 
   public onCopyText(text: string): void {
@@ -118,6 +124,7 @@ export struct MarkdownWebView {
       (toc: TocItem[]) => this.onTocReady(toc),
       (blocked: boolean) => this.onSwipeBlockedChange(blocked),
       () => this.startReader(),
+      (url: string) => { void this.openExternalLink(url); },
       (path: string) => {
         if (this.printMode && path === this.notePath) {
           // Return from the synchronous JS bridge before calling ArkWeb again.
@@ -126,6 +133,18 @@ export struct MarkdownWebView {
       }
     );
     this.onControllerReady(this.controller);
+  }
+
+  private async openExternalLink(url: string): Promise<void> {
+    if (this.printMode || this.paused) {
+      return;
+    }
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      await ctx.openLink(url, { appLinkingOnly: false });
+    } catch {
+      promptAction.showToast({ message: '无法打开此链接，请检查浏览器或网址' });
+    }
   }
 
   private startReader(): void {

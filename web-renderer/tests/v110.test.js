@@ -52,7 +52,7 @@ describe('embedded articles', () => {
 
 describe('graph default view', () => {
   afterEach(() => vi.unstubAllGlobals());
-  it('hides dense labels until zoom, then avoids collisions and prioritizes search', () => {
+  it('shows every visible label after zoom, even during selection, search and collisions', () => {
     vi.stubGlobal('window', { addEventListener() {}, devicePixelRatio: 2 });
     vi.stubGlobal('requestAnimationFrame', () => 1);
     const handlers = {};
@@ -77,11 +77,25 @@ describe('graph default view', () => {
       handlers.wheel({ deltaY: -1, clientX: 188, clientY: 328, preventDefault() {} });
     }
     expect(labels.length).toBeGreaterThan(1);
-    for (const [i, a] of labels.entries()) {
-      for (const b of labels.slice(i + 1)) {
-        expect(Math.abs(a.x - b.x) >= 66 || Math.abs(a.y - b.y) >= 10).toBe(true);
-      }
-    }
+    const onScreen = () => graph.nodes.filter(n => {
+      const x = n.x * graph.scale + graph.offsetX;
+      const y = n.y * graph.scale + graph.offsetY;
+      const nearestX = Math.max(0, Math.min(x, 375));
+      const nearestY = Math.max(0, Math.min(y, 655));
+      return Math.hypot(x - nearestX, y - nearestY) < graph.drawRadius(n) * graph.scale;
+    });
+    expect(labels.map(l => l.label).sort()).toEqual(onScreen().map(n => n.label).sort());
+    graph.selectedNode = onScreen()[0];
+    const overlap = onScreen()[1];
+    const prev = [overlap.x, overlap.y];
+    overlap.x = graph.selectedNode.x;
+    overlap.y = graph.selectedNode.y;
+    labels.length = 0;
+    graph.setSearch(graph.selectedNode.label);
+    expect(labels.map(l => l.label).sort()).toEqual(onScreen().map(n => n.label).sort());
+    expect(labels.every(l => l.y >= 0 && l.y < 655)).toBe(true);
+    [overlap.x, overlap.y] = prev;
+    graph.setSearch('');
     labels.length = 0;
     graph.resetView();
     expect(labels).toEqual([]);

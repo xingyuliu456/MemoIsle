@@ -6,16 +6,22 @@
 
 ## 下载与安装
 
-**[下载知屿 v1.1.2 未签名 HAP](https://github.com/xingyuliu456/MemoIsle/releases/download/v1.1.2/MemoIsle-v1.1.2-unsigned.hap)** · [发行说明和 SHA-256 校验值](https://github.com/xingyuliu456/MemoIsle/releases/tag/v1.1.2)
+**[下载知屿 v1.1.3 未签名 HAP](https://github.com/xingyuliu456/MemoIsle/releases/download/v1.1.3/MemoIsle-v1.1.3-unsigned.hap)** · [发行说明和 SHA-256 校验值](https://github.com/xingyuliu456/MemoIsle/releases/tag/v1.1.3)
 
 适用于 HarmonyOS 5.0.2（API 14）及以上。安装包需要先签名。首次侧载建议在电脑上操作。
 
-1. 下载上方的 `MemoIsle-v1.1.2-unsigned.hap`。如果从 GitHub Release 进入，请在 **Assets** 中选 `.hap` 文件，`Source code` 压缩包仅供开发使用。
+1. 下载上方的 `MemoIsle-v1.1.3-unsigned.hap`。如果从 GitHub Release 进入，请在 **Assets** 中选 `.hap` 文件，`Source code` 压缩包仅供开发使用。
 2. 从 [小白调试助手（Auto-Installer）发布页](https://github.com/likuai2010/auto-installer/releases/latest) 下载适合电脑系统的版本。它是第三方调试工具，使用前请阅读[项目说明](https://github.com/likuai2010/auto-installer/)。
 3. 在手机上开启开发人员选项和 USB 调试，用数据线连接电脑，在手机上确认调试授权。打开助手，确认它已识别设备。
 4. 在助手中选择下载的 `.hap` 文件，按提示完成账号授权、签名和安装。安装完成后，在手机上打开「知屿」。若提示签名过期，可在助手中查看续期选项。
 
 > **升级前请先同步或备份笔记。** 尽量沿用首次安装时的签名证书。若签名不一致导致无法覆盖安装，请先确认备份可用，直接卸载会清除本机仓库和未同步的修改。
+
+## 阅读与导航
+
+- 每个仓库独立记住上次打开的笔记、文件夹展开状态和文件树滚动位置。若上次的笔记已删除，会打开仓库中的第一篇可用笔记。
+- 点击正文中的 HTTP 或 HTTPS 链接，由系统选择浏览器或对应应用打开。笔记双链仍在知屿内跳转。
+- 关系图谱在缩小时显示概览，放大后显示视野内所有节点的名称。搜索或选中节点仍会高亮相关内容，节点密集时可继续放大。
 
 ## 仓库与同步
 
@@ -23,7 +29,7 @@
 - 首次升级会把旧仓库移到 `filesDir/vaults/default/files`，迁移同步清单、配置、令牌和只读偏好，并重建索引。各仓库分别保存文件、索引、同步进度、凭据和文件树展开状态。主题由所有仓库共用。
 - 从文件树点击同步按钮，或从右上角菜单进入「Git 同步配置」。粘贴 HTTPS 仓库地址或 `git@主机:组织/仓库.git`。支持 Gitee、GitHub、GitCode 以及 GitLab 子组。其他 HTTPS 主机按自建 GitLab 处理。使用 GitHub API 代理时，代理会收到令牌，请先确认地址可信。更换 API 地址需重新输入令牌。
 - 第一次同步前，若只想下载，请先开启当前仓库的只读模式。有同步记录的本地仓库要连接其他远端或分支时，请新建本地仓库，避免混用同步记录。
-- 阅读器支持 `![说明](../目录/笔记.md)`、`![](笔记.md#小节)` 和 `![[笔记#小节]]`，点引用标题可跳转到原文。图谱在缩小时收起普通标签，放大后逐渐显示名称，优先显示搜索和选中的节点。
+- 阅读器支持 `![说明](../目录/笔记.md)`、`![](笔记.md#小节)` 和 `![[笔记#小节]]`，点引用标题可跳转到原文。
 
 ## 目录结构
 

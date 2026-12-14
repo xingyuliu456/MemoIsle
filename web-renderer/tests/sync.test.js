@@ -130,6 +130,30 @@ describe('multi-vault sandbox with mocked HarmonyOS kits', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('restores last note and fractional tree offset independently after restart and switching', async () => {
+    await VaultSession.init(ctx);
+    VaultManager.getInstance().writeText('课程/B.md', 'B');
+    VaultSession.rememberView('default', '课程/B.md');
+    VaultSession.rememberView('default', undefined, 839.5);
+    VaultSession.update('default', true, ['课程']);
+    const second = VaultSession.create('工作', false);
+    await VaultSession.open(ctx, second);
+    expect(app.get('memoisle_active_note_path')).toBe('');
+    VaultSession.rememberView('default', undefined, 0);
+    VaultManager.getInstance().writeText('C.md', 'C');
+    VaultSession.rememberView(second, 'C.md', 44);
+    app.clear();
+    await VaultSession.init(ctx);
+    expect(app.get('memoisle_active_note_path')).toBe('C.md');
+    expect(VaultSession.current().treeOffset).toBe(44);
+    await VaultSession.open(ctx, 'default');
+    expect(app.get('memoisle_active_note_path')).toBe('课程/B.md');
+    expect(VaultSession.current().treeOffset).toBe(839.5);
+    VaultManager.getInstance().deletePath('课程/B.md');
+    await VaultSession.init(ctx);
+    expect(app.get('memoisle_active_note_path')).toBe('');
+  });
+
   it('holds switching until sync completes and blocks pushes and conflict overrides in read-only mode', async () => {
     await VaultSession.init(ctx);
     const engine = SyncEngine.getInstance();

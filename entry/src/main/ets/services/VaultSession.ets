@@ -3,6 +3,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { preferences, relationalStore } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { AppConstants, StorageKeys } from '../common/Constants';
+import { PathUtils } from '../common/PathUtils';
 import { VaultManager } from './VaultManager';
 import { IndexService } from './IndexService';
 import { SecretStore } from './SecretStore';
@@ -14,6 +15,8 @@ export interface VaultInfo {
   name: string;
   readOnly: boolean;
   expanded: string[];
+  lastNote?: string;
+  treeOffset?: number;
 }
 
 interface Registry {
@@ -143,11 +146,13 @@ export class VaultSession {
       sync.init(dir, id);
       await index.init(ctx, VaultSession.dbName(id));
       VaultSession.save({ activeId: id, vaults: VaultSession.list() });
-      AppStorage.setOrCreate<string>(StorageKeys.ACTIVE_NOTE_PATH, '');
       AppStorage.setOrCreate<string>(StorageKeys.PENDING_SCROLL_HEADING, '');
       VaultManager.activate(vault);
       IndexService.activate(index);
       SyncEngine.activate(sync);
+      const path = info.lastNote ?? '';
+      const restore = PathUtils.isSafeRelativePath(path) && PathUtils.isMarkdownFile(path) && vault.exists(path);
+      AppStorage.setOrCreate<string>(StorageKeys.ACTIVE_NOTE_PATH, restore ? path : '');
       AppStorage.setOrCreate<boolean>(StorageKeys.READ_ONLY_MODE, info.readOnly);
     } catch (err) {
       previous.suspended = false;
@@ -158,12 +163,33 @@ export class VaultSession {
     }
   }
 
+  // View state is local to the vault and must never appear in Git.
+  public static rememberView(id: string, note?: string, offset?: number): void {
+    const info = VaultSession.current();
+    if (id !== info.id) {
+      return;
+    }
+    const lastNote = note ?? info.lastNote;
+    const treeOffset = offset === undefined || !Number.isFinite(offset) ? info.treeOffset : Math.max(0, offset);
+    if (info.lastNote === lastNote && info.treeOffset === treeOffset) {
+      return;
+    }
+    const next: VaultInfo = { id, name: info.name, readOnly: info.readOnly, expanded: info.expanded,
+      lastNote, treeOffset };
+    try {
+      VaultSession.save({ activeId: id, vaults: VaultSession.list().map((v: VaultInfo) => v.id === id ? next : v) });
+    } catch {
+      // A failed view-state write must not prevent reading a note.
+    }
+  }
+
   public static update(id: string, readOnly: boolean, expanded: string[]): void {
     const info = VaultSession.find(id);
     if (id === VaultSession.current().id && readOnly !== info.readOnly && SyncEngine.getInstance().busy()) {
       throw new Error('请等同步完成后再更改只读设置');
     }
-    const next: VaultInfo = { id, name: info.name, readOnly, expanded: expanded.slice() };
+    const next: VaultInfo = { id, name: info.name, readOnly, expanded: expanded.slice(),
+      lastNote: info.lastNote, treeOffset: info.treeOffset };
     const list = VaultSession.list().map((v: VaultInfo) => v.id === id ? next : v);
     VaultSession.save({ activeId: VaultSession.current().id, vaults: list });
     if (id === VaultSession.current().id) {

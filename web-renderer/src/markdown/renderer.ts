@@ -134,6 +134,27 @@ function createMarkdownEngine(): MarkdownIt {
     breaks: false
   });
 
+  // A quote directly between Chinese text and ** is punctuation to CommonMark.
+  // Adjust only these delimiter runs, leaving pairing and nested spans to markdown-it.
+  md.inline.ruler.before('emphasis', 'quoted_strong', (state, silent) => {
+    const { src, pos } = state;
+    if (silent || !src.startsWith('**', pos) || src[pos + 2] === '*') return false;
+    const opens = /[“‘「『]/u.test(src[pos + 2] ?? '');
+    const closes = /[”’」』]/u.test(src[pos - 1] ?? '');
+    if (!opens && !closes) return false;
+    const scanned = state.scanDelims(pos, true);
+    if ((!opens || scanned.can_open) && (!closes || scanned.can_close)) return false;
+    for (let i = 0; i < 2; i++) {
+      state.push('text', '', 0).content = '*';
+      state.delimiters.push({
+        marker: 42, length: 2, token: state.tokens.length - 1, end: -1,
+        open: opens || scanned.can_open, close: closes || scanned.can_close
+      });
+    }
+    state.pos += 2;
+    return true;
+  });
+
   // Custom fenced code block renderer: Mermaid wrap + titled/copyable code block
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx];

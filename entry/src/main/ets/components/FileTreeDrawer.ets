@@ -1,4 +1,5 @@
 import { FileTreeNode } from '../models/VaultModels';
+import { VaultSession } from '../services/VaultSession';
 import { GlassSurface } from '../common/GlassSurface';
 import { ThemePalette } from '../common/ThemeManager';
 
@@ -34,6 +35,7 @@ export struct FileTreeDrawer {
   @Prop folderCount: number = 0;
 
   @Link expandedFolders: string[];
+  @Prop vaultId: string = '';
   @Prop vaultName: string = '';
   onManageVaults: () => void = () => {};
 
@@ -47,6 +49,31 @@ export struct FileTreeDrawer {
   onOpenSearch: () => void = () => {};
   onOpenGraph: () => void = () => {};
   onOpenSettings: () => void = () => {};
+
+  private treeScroller: Scroller = new Scroller();
+  private lastOffset: number = 0;
+  private restored: boolean = false;
+
+  private restoreScroll(): void {
+    if (this.restored) {
+      return;
+    }
+    this.restored = true;
+    this.lastOffset = VaultSession.current().treeOffset ?? 0;
+    if (this.lastOffset > 0) {
+      this.treeScroller.scrollTo({ xOffset: 0, yOffset: this.lastOffset, animation: false });
+    }
+  }
+
+  private saveScroll(): void {
+    if (this.restored) {
+      VaultSession.rememberView(this.vaultId, undefined, this.lastOffset);
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.saveScroll();
+  }
 
   private isExpanded(folderPath: string): boolean {
     return this.expandedFolders.includes(folderPath);
@@ -172,6 +199,104 @@ export struct FileTreeDrawer {
     .padding({ left: 14, right: 14, top: 12, bottom: 10 })
   }
 
+  @Builder
+  TreeList(id: string) {
+    List({ space: 1, scroller: this.treeScroller }) {
+      ForEach(
+        this.getVisibleRows(),
+        (row: FlatTreeRow) => {
+          ListItem() {
+            Row({ space: 6 }) {
+              if (row.depth > 0) {
+                Row()
+                  .width(1)
+                  .height(26)
+                  .backgroundColor(this.palette.border)
+                  .margin({ right: 4 })
+              }
+
+              if (row.node.isDirectory) {
+                Image(row.isExpanded ? $r('app.media.ic_chevron_down') : $r('app.media.ic_chevron_right'))
+                  .width(13)
+                  .height(13)
+                  .fillColor(this.palette.textSecondary)
+                Image($r('app.media.ic_folder'))
+                  .width(16)
+                  .height(16)
+                  .fillColor(this.palette.accent)
+              } else {
+                Blank().width(13)
+                Image($r('app.media.ic_note'))
+                  .width(15)
+                  .height(15)
+                  .fillColor(this.activePath === row.node.path ? this.palette.accent : this.palette.textSecondary)
+              }
+
+              Text(row.node.name)
+                .fontSize(15)
+                .fontWeight(
+                  row.node.isDirectory || this.activePath === row.node.path ? FontWeight.Medium : FontWeight.Normal
+                )
+                .fontColor(this.activePath === row.node.path ? this.palette.accent : this.palette.textPrimary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+
+              if (row.node.isDirty && !this.readOnlyMode) {
+                Row()
+                  .width(6)
+                  .height(6)
+                  .borderRadius(3)
+                  .backgroundColor(this.palette.warning)
+                  .margin({ left: 4, right: 2 })
+              }
+
+              if (!this.readOnlyMode) {
+                Image($r('app.media.ic_more'))
+                  .width(18)
+                  .height(18)
+                  .fillColor(this.palette.textSecondary)
+                  .padding(2)
+                  .bindMenu(this.NodeActionMenu(row.node))
+              }
+            }
+            .width('100%')
+            .height(42)
+            .padding({ left: 10 + row.depth * 16, right: 10 })
+            .borderRadius(11)
+            .backgroundColor(this.activePath === row.node.path ? this.palette.accentSoft : Color.Transparent)
+            .onClick(() => {
+              if (row.node.isDirectory) {
+                this.toggleFolder(row.node.path);
+              } else {
+                this.saveScroll();
+                this.onSelectNote(row.node.path);
+              }
+            })
+          }
+        },
+        (row: FlatTreeRow) =>
+          `${row.node.path}_${row.depth}_${row.isExpanded}_${row.node.isDirty}_${this.treeVersion}_${this.activePath === row.node.path}_${this.readOnlyMode}`
+      )
+    }
+    .layoutWeight(1)
+    .width('100%')
+    .padding({ left: 8, right: 8, top: 4, bottom: 16 })
+    .scrollBar(BarState.Auto)
+    .onAppear(() => { this.restored = false; })
+    .onAreaChange(() => this.restoreScroll())
+    .onDidScroll(() => {
+      if (this.restored) {
+        this.lastOffset = this.treeScroller.currentOffset().yOffset;
+      }
+    })
+    .onScrollStop(() => {
+      if (this.vaultId === id) {
+        this.saveScroll();
+      }
+    })
+  }
+
   build() {
     Navigation() {
       // Flattened Reactive File Tree List (instant updates on every create/rename/delete)
@@ -186,87 +311,9 @@ export struct FileTreeDrawer {
         .layoutWeight(1)
         .width('100%')
       } else {
-        List({ space: 1 }) {
-          ForEach(
-            this.getVisibleRows(),
-            (row: FlatTreeRow) => {
-              ListItem() {
-                Row({ space: 6 }) {
-                  if (row.depth > 0) {
-                    Row()
-                      .width(1)
-                      .height(26)
-                      .backgroundColor(this.palette.border)
-                      .margin({ right: 4 })
-                  }
-
-                  if (row.node.isDirectory) {
-                    Image(row.isExpanded ? $r('app.media.ic_chevron_down') : $r('app.media.ic_chevron_right'))
-                      .width(13)
-                      .height(13)
-                      .fillColor(this.palette.textSecondary)
-                    Image($r('app.media.ic_folder'))
-                      .width(16)
-                      .height(16)
-                      .fillColor(this.palette.accent)
-                  } else {
-                    Blank().width(13)
-                    Image($r('app.media.ic_note'))
-                      .width(15)
-                      .height(15)
-                      .fillColor(this.activePath === row.node.path ? this.palette.accent : this.palette.textSecondary)
-                  }
-
-                  Text(row.node.name)
-                    .fontSize(15)
-                    .fontWeight(
-                      row.node.isDirectory || this.activePath === row.node.path ? FontWeight.Medium : FontWeight.Normal
-                    )
-                    .fontColor(this.activePath === row.node.path ? this.palette.accent : this.palette.textPrimary)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-
-                  if (row.node.isDirty && !this.readOnlyMode) {
-                    Row()
-                      .width(6)
-                      .height(6)
-                      .borderRadius(3)
-                      .backgroundColor(this.palette.warning)
-                      .margin({ left: 4, right: 2 })
-                  }
-
-                  if (!this.readOnlyMode) {
-                    Image($r('app.media.ic_more'))
-                      .width(18)
-                      .height(18)
-                      .fillColor(this.palette.textSecondary)
-                      .padding(2)
-                      .bindMenu(this.NodeActionMenu(row.node))
-                  }
-                }
-                .width('100%')
-                .height(42)
-                .padding({ left: 10 + row.depth * 16, right: 10 })
-                .borderRadius(11)
-                .backgroundColor(this.activePath === row.node.path ? this.palette.accentSoft : Color.Transparent)
-                .onClick(() => {
-                  if (row.node.isDirectory) {
-                    this.toggleFolder(row.node.path);
-                  } else {
-                    this.onSelectNote(row.node.path);
-                  }
-                })
-              }
-            },
-            (row: FlatTreeRow) =>
-              `${row.node.path}_${row.depth}_${row.isExpanded}_${row.node.isDirty}_${this.treeVersion}_${this.activePath === row.node.path}_${this.readOnlyMode}`
-          )
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .padding({ left: 8, right: 8, top: 4, bottom: 16 })
-        .scrollBar(BarState.Auto)
+        ForEach([this.vaultId], (id: string) => {
+          this.TreeList(id)
+        }, (id: string) => id)
       }
 
       // Bottom Floating Glass Action Dock (Obsidian-inspired icon rhythm + HarmonyOS frosted material)

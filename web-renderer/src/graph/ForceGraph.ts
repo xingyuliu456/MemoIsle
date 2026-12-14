@@ -708,33 +708,41 @@ export class ForceGraph {
     ctx.strokeStyle = isDark ? '#16181A' : '#FAF8F5';
     ctx.fillStyle = isDark ? '#E6E3DC' : '#1F2328';
     ctx.lineWidth = 2.5;
-    const dots = this.nodes.map(n => ({
-      x: n.x * this.scale + this.offsetX,
-      y: n.y * this.scale + this.offsetY,
-      r: this.drawRadius(n) * this.scale + 1
-    }));
+    // Selection and search affect emphasis, never the set of labels once zoomed in.
+    const visible = this.nodes.map(n => ({
+      n, x: n.x * this.scale + this.offsetX, y: n.y * this.scale + this.offsetY,
+      r: this.drawRadius(n) * this.scale,
+      match: !!this.searchQuery && (n.label.toLowerCase().includes(this.searchQuery) ||
+        n.folder.toLowerCase().includes(this.searchQuery))
+    })).filter(p => {
+      const dx = Math.max(0, -p.x, p.x - rect.width);
+      const dy = Math.max(0, -p.y, p.y - rect.height);
+      return dx * dx + dy * dy < p.r * p.r;
+    });
     const placed: Array<{ x: number; y: number; half: number }> = [];
-    const priority = (n: SimNode) => n === focusNode ? Infinity : n.id === this.activeNodeId ? 10000 : n.deg;
-    const candidates = this.nodes.filter(n => {
-      if (n === focusNode) return true;
-      if (this.searchQuery) {
-        return n.label.toLowerCase().includes(this.searchQuery) || n.folder.toLowerCase().includes(this.searchQuery);
-      }
-      return fade > 0 && (!focusNode || neighbors.has(n.id));
-    }).sort((a, b) => priority(b) - priority(a));
-    for (const node of candidates) {
-      const x = node.x * this.scale + this.offsetX;
-      const y = (node.y + this.drawRadius(node)) * this.scale + this.offsetY + 3;
-      if (x < 0 || x > rect.width || y < 0 || y > rect.height) continue;
-      const half = ctx.measureText(node.label).width / 2 + 3;
+    const priority = (p: typeof visible[number]) =>
+      p.n === focusNode ? 30000 : p.match ? 20000 : p.n.id === this.activeNodeId ? 10000 : p.n.deg;
+    visible.sort((a, b) => priority(b) - priority(a));
+    const maxWidth = Math.max(1, rect.width - 6);
+    for (const { n, x, y, r, match } of visible) {
+      const highlighted = n === focusNode || match;
+      if (!fade && !highlighted) continue;
+      const half = Math.min(ctx.measureText(n.label).width, maxWidth) / 2 + 3;
       const cx = Math.max(half, Math.min(rect.width - half, x));
-      if (!this.searchQuery && node !== focusNode && dots.some(dot =>
-        Math.abs(cx - dot.x) < half + dot.r && y < dot.y + dot.r && y + fontPx > dot.y - dot.r)) continue;
-      if (placed.some(b => Math.abs(y - b.y) < fontPx + 3 && Math.abs(cx - b.x) < half + b.half)) continue;
-      placed.push({ x: cx, y, half });
-      ctx.globalAlpha = this.searchQuery || node === focusNode ? 1 : fade * 0.86;
-      ctx.strokeText(node.label, cx, y);
-      ctx.fillText(node.label, cx, y);
+      const below = y + r + 3;
+      const above = y - r - fontPx - 3;
+      const fits = (top: number) => top >= 0 && top + fontPx + 2 <= rect.height;
+      const candidates = [below, above, below + fontPx + 3, above - fontPx - 3].filter(fits);
+      // Prefer a free spot, but never discard a name in a crowded cluster.
+      const top = candidates.find(t =>
+        !placed.some(b => Math.abs(t - b.y) < fontPx + 3 && Math.abs(cx - b.x) < half + b.half) &&
+        !visible.some(dot => dot.n !== n && Math.abs(cx - dot.x) < half + dot.r &&
+          t < dot.y + dot.r && t + fontPx > dot.y - dot.r)
+      ) ?? candidates[0] ?? Math.max(0, Math.min(rect.height - fontPx - 2, below));
+      placed.push({ x: cx, y: top, half });
+      ctx.globalAlpha = highlighted ? 1 : fade * 0.86;
+      ctx.strokeText(n.label, cx, top, maxWidth);
+      ctx.fillText(n.label, cx, top, maxWidth);
     }
     ctx.restore();
   }
