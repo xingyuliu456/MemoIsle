@@ -111,6 +111,13 @@ html, body {
   font-size: 14px;
 }
 
+/* The reader already has a top inset. Keep section spacing inside the note. */
+@media screen {
+  html:not([data-print]) .mi-article > :first-child {
+    margin-top: 0;
+  }
+}
+
 /* Frontmatter properties card */
 .mi-frontmatter {
   background: var(--mi-surface);

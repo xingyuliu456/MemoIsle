@@ -4,7 +4,20 @@
 
 > 本软件为独立原创项目，兼容通用 Markdown、LaTeX 公式、Mermaid、Callout 与双链语法，不包含第三方商业笔记软件的品牌素材或专有代码。
 
-## v1.1.0 使用说明
+## 下载与安装
+
+**[下载知屿 v1.1.2 未签名 HAP](https://github.com/xingyuliu456/MemoIsle/releases/download/v1.1.2/MemoIsle-v1.1.2-unsigned.hap)** · [发行说明和 SHA-256 校验值](https://github.com/xingyuliu456/MemoIsle/releases/tag/v1.1.2)
+
+适用于 HarmonyOS 5.0.2（API 14）及以上。安装包需要先签名。首次侧载建议在电脑上操作。
+
+1. 下载上方的 `MemoIsle-v1.1.2-unsigned.hap`。如果从 GitHub Release 进入，请在 **Assets** 中选 `.hap` 文件，`Source code` 压缩包仅供开发使用。
+2. 从 [小白调试助手（Auto-Installer）发布页](https://github.com/likuai2010/auto-installer/releases/latest) 下载适合电脑系统的版本。它是第三方调试工具，使用前请阅读[项目说明](https://github.com/likuai2010/auto-installer/)。
+3. 在手机上开启开发人员选项和 USB 调试，用数据线连接电脑，在手机上确认调试授权。打开助手，确认它已识别设备。
+4. 在助手中选择下载的 `.hap` 文件，按提示完成账号授权、签名和安装。安装完成后，在手机上打开「知屿」。若提示签名过期，可在助手中查看续期选项。
+
+> **升级前请先同步或备份笔记。** 尽量沿用首次安装时的签名证书。若签名不一致导致无法覆盖安装，请先确认备份可用，直接卸载会清除本机仓库和未同步的修改。
+
+## 仓库与同步
 
 - 点文件树底部的仓库名，打开「管理仓库」。可以新建或切换仓库，点「可编辑 / 只读」切换权限。删除前要先切到其他仓库，删除只影响本机，未推送的修改也会删除。
 - 首次升级会把旧仓库移到 `filesDir/vaults/default/files`，迁移同步清单、配置、令牌和只读偏好，并重建索引。各仓库分别保存文件、索引、同步进度、凭据和文件树展开状态。主题由所有仓库共用。
