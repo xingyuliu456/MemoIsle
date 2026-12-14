@@ -29,15 +29,13 @@ declare global {
       setTheme: (theme: 'light' | 'dark') => void;
       scrollToHeading: (headingId: string) => void;
       scrollToSearchMatch: (query: string, matchIndex?: number) => void;
-      prepareForPrint: (lightMode: boolean) => void;
-      restoreAfterPrint: () => void;
     };
   }
 }
 
-let currentTheme: 'light' | 'dark' = 'light';
+const printPage = document.documentElement.hasAttribute('data-print');
+let currentTheme: 'light' | 'dark' = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 let lastPayload: RenderPayload | null = null;
-let savedThemeBeforePrint: 'light' | 'dark' | null = null;
 
 function configureMermaid(theme: 'light' | 'dark'): void {
   mermaid.initialize({
@@ -51,6 +49,7 @@ function configureMermaid(theme: 'light' | 'dark'): void {
 }
 
 function applyTheme(theme: 'light' | 'dark'): void {
+  if (printPage) theme = 'light';
   currentTheme = theme;
   document.documentElement.setAttribute('data-theme', theme);
   configureMermaid(theme);
@@ -88,6 +87,7 @@ async function renderNote(raw: RenderPayload | string): Promise<void> {
 
   const rendered = renderMarkdown(payload.markdown || '', payload.notePath || '', payload.embeds);
   root.innerHTML = rendered.html;
+  document.documentElement.removeAttribute('data-booting');
 
   window.memoIsleBridge?.onTocReady?.(JSON.stringify(rendered.toc satisfies TocItem[]));
 
@@ -107,6 +107,16 @@ async function renderNote(raw: RenderPayload | string): Promise<void> {
     }
   }
 
+  if (lastPayload !== payload) return;
+  if (printPage) {
+    // Off-screen images are normally lazy. Include them in the print layout
+    // and wait for fonts (including KaTeX) and diagram/image dimensions.
+    const images = Array.from(root.querySelectorAll('img'));
+    for (const image of images) image.loading = 'eager';
+    root.getBoundingClientRect();
+    await Promise.all([document.fonts.ready, ...images.map(img => img.decode().catch(() => {}))]);
+    root.getBoundingClientRect();
+  }
   if (payload.scrollToHeading) {
     scrollToHeadingByIdOrText(payload.scrollToHeading);
   } else {
@@ -318,26 +328,14 @@ window.MemoIsleReader = {
   setTheme(theme: 'light' | 'dark') {
     const changed = theme !== currentTheme;
     applyTheme(theme);
-    if (changed && lastPayload && lastPayload.markdown.includes('```mermaid')) {
+    if (changed && lastPayload && document.querySelector('.mermaid')) {
       void renderNote({ ...lastPayload, theme });
     }
   },
   scrollToHeading: scrollToHeadingByIdOrText,
-  scrollToSearchMatch,
-  prepareForPrint(lightMode: boolean) {
-    if (lightMode && currentTheme === 'dark') {
-      savedThemeBeforePrint = currentTheme;
-      applyTheme('light');
-    }
-  },
-  restoreAfterPrint() {
-    if (savedThemeBeforePrint) {
-      applyTheme(savedThemeBeforePrint);
-      savedThemeBeforePrint = null;
-    }
-  }
+  scrollToSearchMatch
 };
 
 setupInteractions();
-configureMermaid('light');
+configureMermaid(currentTheme);
 window.memoIsleBridge?.onReady?.();

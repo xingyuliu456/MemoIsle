@@ -343,7 +343,7 @@ struct SettingsPage {
           // Group 4: About
           this.SectionTitle('关于')
           Column({ space: 4 }) {
-            Text('知屿（MemoIsle）v1.1.0')
+            Text('知屿（MemoIsle）v1.1.1')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)

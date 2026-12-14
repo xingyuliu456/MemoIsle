@@ -1,4 +1,5 @@
 import { FileTreeNode } from '../models/VaultModels';
+import { GlassSurface } from '../common/GlassSurface';
 import { ThemePalette } from '../common/ThemeManager';
 
 interface FlatTreeRow {
@@ -107,14 +108,6 @@ export struct FileTreeDrawer {
     }
   }
 
-  private glassBg(): string {
-    return this.palette.isDark ? '#CC1F2327' : '#D9FFFFFF';
-  }
-
-  private glassBorder(): string {
-    return this.palette.isDark ? '#26FFFFFF' : '#18000000';
-  }
-
   @Builder
   NodeActionMenu(node: FileTreeNode) {
     Menu() {
@@ -157,8 +150,7 @@ export struct FileTreeDrawer {
         .height(38)
         .padding({ left: 12, right: 12 })
         .borderRadius(19)
-        .backgroundColor(this.glassBg())
-        .border({ width: 0.6, color: this.glassBorder() })
+        .attributeModifier(new GlassSurface<RowAttribute>(this.palette))
         .layoutWeight(1)
         .onClick(() => this.onOpenSearch())
 
@@ -171,8 +163,7 @@ export struct FileTreeDrawer {
           }
           .width(38)
           .height(38)
-          .backgroundColor(this.glassBg())
-          .border({ width: 0.6, color: this.glassBorder() })
+          .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
           .onClick(() => this.onCloseDrawer())
         }
       }
@@ -281,8 +272,8 @@ export struct FileTreeDrawer {
           if (!this.readOnlyMode) {
             Button({ type: ButtonType.Circle }) {
               Image($r('app.media.ic_new_note'))
-                .width(26)
-                .height(26)
+                .width(28)
+                .height(28)
                 .fillColor(this.palette.textPrimary)
             }
             .width(48)
@@ -292,8 +283,8 @@ export struct FileTreeDrawer {
 
             Button({ type: ButtonType.Circle }) {
               Image($r('app.media.ic_new_folder'))
-                .width(26)
-                .height(26)
+                .width(28)
+                .height(28)
                 .fillColor(this.palette.textPrimary)
             }
             .width(48)
@@ -308,8 +299,8 @@ export struct FileTreeDrawer {
                 ? $r('app.media.ic_collapse_all')
                 : $r('app.media.ic_expand_all')
             )
-              .width(26)
-              .height(26)
+              .width(28)
+              .height(28)
               .fillColor(this.palette.textPrimary)
           }
           .width(48)
@@ -319,8 +310,8 @@ export struct FileTreeDrawer {
 
           Button({ type: ButtonType.Circle }) {
             Image($r('app.media.ic_graph'))
-              .width(26)
-              .height(26)
+              .width(28)
+              .height(28)
               .fillColor(this.palette.textPrimary)
           }
           .width(48)
@@ -332,13 +323,13 @@ export struct FileTreeDrawer {
             Stack({ alignContent: Alignment.TopEnd }) {
               if (this.isSyncing) {
                 LoadingProgress()
-                  .width(26)
-                  .height(26)
+                  .width(28)
+                  .height(28)
                   .color(this.palette.accent)
               } else {
                 Image($r('app.media.ic_sync'))
-                  .width(26)
-                  .height(26)
+                  .width(28)
+                  .height(28)
                   .fillColor(this.dirtyCount > 0 && !this.readOnlyMode ? this.palette.accent : this.palette.textPrimary)
               }
               if (!this.isSyncing && this.dirtyCount > 0 && !this.readOnlyMode) {
@@ -360,15 +351,7 @@ export struct FileTreeDrawer {
         .justifyContent(FlexAlign.SpaceEvenly)
         .padding({ top: 4, bottom: 4 })
         .borderRadius(28)
-        .backgroundColor(this.glassBg())
-        .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-        .border({ width: 0.6, color: this.glassBorder() })
-        .shadow({
-          radius: 16,
-          color: this.palette.isDark ? '#40000000' : '#14000000',
-          offsetX: 0,
-          offsetY: 4
-        })
+        .attributeModifier(new GlassSurface<RowAttribute>(this.palette, 'bar'))
 
         // Vault Summary + Settings Row
         Row({ space: 10 }) {
@@ -401,15 +384,13 @@ export struct FileTreeDrawer {
 
           Button({ type: ButtonType.Circle }) {
             Image($r('app.media.ic_settings'))
-              .width(20)
-              .height(20)
+              .width(23)
+              .height(23)
               .fillColor(this.palette.textPrimary)
           }
-          .width(40)
-          .height(40)
-          .backgroundColor(this.glassBg())
-          .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-          .border({ width: 0.6, color: this.glassBorder() })
+          .width(44)
+          .height(44)
+          .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
           .onClick(() => this.onOpenSettings())
         }
         .width('100%')

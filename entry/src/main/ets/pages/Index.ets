@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
+import { GlassSurface } from '../common/GlassSurface';
 import { StorageKeys } from '../common/Constants';
 import { PathUtils } from '../common/PathUtils';
 import { ThemeManager, ThemePalette, ThemePreference } from '../common/ThemeManager';
@@ -56,6 +57,11 @@ struct Index {
   @State conflictQueue: ConflictItem[] = [];
 
   private swipeBlockedByCodeBlock: boolean = false;
+  @State exporting: boolean = false;
+  private printPath: string = '';
+  private printContent: string = '';
+  private printController: webview.WebviewController | null = null;
+  private printReady: (() => void) | null = null;
   private webController: webview.WebviewController | null = null;
   private saveDebounceTimer: number = -1;
   private conflictDialogCtrl: CustomDialogController | null = null;
@@ -144,6 +150,9 @@ struct Index {
 
   // Intercept system back gesture so back closes drawers before exiting app
   onBackPress(): boolean {
+    if (this.exporting) {
+      return true;
+    }
     if (this.showOutlineDrawer) {
       this.setOutlineVisible(false);
       return true;
@@ -571,29 +580,45 @@ struct Index {
     });
   }
 
-  private delayMs(ms: number): Promise<void> {
-    return new Promise<void>((resolve) => {
-      setTimeout(() => resolve(), ms);
-    });
+  private async renderLightPdf(): Promise<ArrayBuffer> {
+    let timer = -1;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        this.printReady = resolve;
+        timer = setTimeout(() => reject(new Error('等待打印页面加载超时，请重试')), 45000);
+        this.exporting = true;
+      });
+      if (!this.printController) {
+        throw new Error('无法打开打印页面');
+      }
+      return await PdfExportService.generatePdfBuffer(this.printController);
+    } finally {
+      clearTimeout(timer);
+      this.printReady = null;
+      this.printController = null;
+      this.exporting = false;
+      this.printContent = '';
+    }
   }
 
   private async exportCurrentNoteToPdf(shareMode: boolean): Promise<void> {
+    if (this.exporting) {
+      return;
+    }
     if (this.isEditMode) {
       promptAction.showToast({ message: '请先点击右上角书本图标切回阅读模式再导出 PDF' });
       return;
     }
-    if (!this.webController || !this.activeNotePath) {
+    if (!this.activeNotePath) {
       promptAction.showToast({ message: '当前没有可导出的笔记' });
       return;
     }
-    const ctrl = this.webController;
+    this.printPath = this.activeNotePath;
+    this.printContent = this.noteContent;
+    const baseName = PathUtils.stem(this.printPath) || '知屿笔记';
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
-      await ctrl.runJavaScript('window.MemoIsleReader && window.MemoIsleReader.prepareForPrint(true)');
-      await this.delayMs(140);
-      const pdfBuf = await PdfExportService.generatePdfBuffer(ctrl);
-
-      const baseName = PathUtils.stem(this.activeNotePath) || '知屿笔记';
+      const pdfBuf = await this.renderLightPdf();
       if (shareMode) {
         await PdfExportService.sharePdf(ctx, pdfBuf, `${baseName}.pdf`);
       } else {
@@ -605,12 +630,6 @@ struct Index {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       promptAction.showToast({ message: `导出 PDF 失败: ${msg}`, duration: 3500 });
-    } finally {
-      try {
-        await ctrl.runJavaScript('window.MemoIsleReader && window.MemoIsleReader.restoreAfterPrint()');
-      } catch {
-        // Ignore restore failure
-      }
     }
   }
 
@@ -660,13 +679,13 @@ struct Index {
         // Left: Open full-screen file browser
         Button({ type: ButtonType.Circle }) {
           Image($r('app.media.ic_menu'))
-            .width(20)
-            .height(20)
+            .width(24)
+            .height(24)
             .fillColor(this.getPalette().textPrimary)
         }
-        .width(36)
-        .height(36)
-        .backgroundColor(Color.Transparent)
+        .width(42)
+        .height(42)
+        .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
         .onClick(() => {
           this.setSidebarVisible(!this.showSidebar);
         })
@@ -693,13 +712,13 @@ struct Index {
         // Right 1: Quick Outline / Single-File Search button
         Button({ type: ButtonType.Circle }) {
           Image($r('app.media.ic_outline'))
-            .width(19)
-            .height(19)
+            .width(23)
+            .height(23)
             .fillColor(this.getPalette().textPrimary)
         }
-        .width(36)
-        .height(36)
-        .backgroundColor(Color.Transparent)
+        .width(42)
+        .height(42)
+        .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
         .onClick(() => {
           this.setOutlineVisible(true, 0);
         })
@@ -708,13 +727,13 @@ struct Index {
         if (this.activeNotePath && !this.readOnlyMode) {
           Button({ type: ButtonType.Circle }) {
             Image(this.isEditMode ? $r('app.media.ic_read_book') : $r('app.media.ic_edit_pen'))
-              .width(19)
-              .height(19)
-              .fillColor(this.isEditMode ? '#FFFFFF' : this.getPalette().accent)
+              .width(23)
+              .height(23)
+              .fillColor(this.getPalette().accent)
           }
-          .width(36)
-          .height(36)
-          .backgroundColor(this.isEditMode ? this.getPalette().accent : this.getPalette().accentSoft)
+          .width(42)
+          .height(42)
+          .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette(), 'accent'))
           .onClick(() => {
             if (this.isEditMode) {
               this.flushPendingEdit();
@@ -726,20 +745,19 @@ struct Index {
         // Right 3: More menu
         Button({ type: ButtonType.Circle }) {
           Image($r('app.media.ic_more'))
-            .width(20)
-            .height(20)
+            .width(24)
+            .height(24)
             .fillColor(this.getPalette().textPrimary)
         }
-        .width(36)
-        .height(36)
-        .backgroundColor(Color.Transparent)
+        .width(42)
+        .height(42)
+        .attributeModifier(new GlassSurface<ButtonAttribute>(this.getPalette()))
         .bindMenu(this.MoreOptionsMenu())
       }
       .width('100%')
-      .height(54)
+      .height(60)
       .padding({ left: 8, right: 8 })
-      .backgroundColor(this.getPalette().isDark ? '#E616181A' : '#E6FAF8F5')
-      .backgroundBlurStyle(BlurStyle.Thin)
+      .backgroundColor(this.getPalette().bg)
 
       Divider().color(this.getPalette().border)
 
@@ -761,6 +779,24 @@ struct Index {
 
       // Main Content Viewport
       Stack() {
+        MarkdownWebView({
+          version: this.readerVersion,
+          paused: this.isEditMode && !this.readOnlyMode,
+          markdown: this.noteContent,
+          notePath: this.activeNotePath,
+          isDark: this.getPalette().isDark,
+          scrollToHeading: this.pendingScrollHeading,
+          onLinkClick: (payload: WebLinkClickPayload) => this.handleWebLinkClick(payload),
+          onTocReady: (toc: TocItem[]) => {
+            this.tocItems = toc;
+          },
+          onSwipeBlockedChange: (blocked: boolean) => {
+            this.swipeBlockedByCodeBlock = blocked;
+          },
+          onControllerReady: (ctrl: webview.WebviewController) => {
+            this.webController = ctrl;
+          }
+        })
         if (this.isEditMode && !this.readOnlyMode) {
           MarkdownEditor({
             content: $noteContent,
@@ -780,24 +816,6 @@ struct Index {
                 promptAction.showToast({ message: `插入图片失败: ${msg}` });
               }
               return '';
-            }
-          })
-        } else {
-          MarkdownWebView({
-            version: this.readerVersion,
-            markdown: this.noteContent,
-            notePath: this.activeNotePath,
-            isDark: this.getPalette().isDark,
-            scrollToHeading: this.pendingScrollHeading,
-            onLinkClick: (payload: WebLinkClickPayload) => this.handleWebLinkClick(payload),
-            onTocReady: (toc: TocItem[]) => {
-              this.tocItems = toc;
-            },
-            onSwipeBlockedChange: (blocked: boolean) => {
-              this.swipeBlockedByCodeBlock = blocked;
-            },
-            onControllerReady: (ctrl: webview.WebviewController) => {
-              this.webController = ctrl;
             }
           })
         }
@@ -986,6 +1004,34 @@ struct Index {
           .height('100%')
           .transition(TransitionEffect.move(TransitionEdge.END))
         }
+      }
+
+      if (this.exporting) {
+        // The print WebView stays laid out behind an opaque progress layer.
+        // The original reader keeps its theme, document and scroll position.
+        Stack() {
+          MarkdownWebView({
+            markdown: this.printContent,
+            notePath: this.printPath,
+            printMode: true,
+            isDark: false,
+            onControllerReady: (ctrl: webview.WebviewController) => {
+              this.printController = ctrl;
+            },
+            onPrintReady: (ctrl: webview.WebviewController) => {
+              if (ctrl === this.printController && this.printReady) {
+                this.printReady();
+              }
+            }
+          })
+          Column({ space: 12 }) {
+            LoadingProgress().width(32).height(32).color(this.getPalette().accent)
+            Text('正在生成 PDF…').fontSize(14).fontColor(this.getPalette().textSecondary)
+          }
+          .width('100%').height('100%').justifyContent(FlexAlign.Center)
+          .backgroundColor(this.getPalette().bg).hitTestBehavior(HitTestMode.Block)
+        }
+        .width('100%').height('100%')
       }
     }
     .width('100%')

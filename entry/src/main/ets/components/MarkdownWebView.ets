@@ -27,17 +27,20 @@ class ReaderBridgeProxy {
   private onTocCb: (toc: TocItem[]) => void;
   private onSwipeBlockedCb: (blocked: boolean) => void;
   private onReadyCb: () => void;
+  private onDoneCb: (path: string) => void;
 
   constructor(
     onLinkCb: (payload: WebLinkClickPayload) => void,
     onTocCb: (toc: TocItem[]) => void,
     onSwipeBlockedCb: (blocked: boolean) => void,
-    onReadyCb: () => void
+    onReadyCb: () => void,
+    onDoneCb: (path: string) => void
   ) {
     this.onLinkCb = onLinkCb;
     this.onTocCb = onTocCb;
     this.onSwipeBlockedCb = onSwipeBlockedCb;
     this.onReadyCb = onReadyCb;
+    this.onDoneCb = onDoneCb;
   }
 
   public onLinkClick(payloadJson: string): void {
@@ -58,8 +61,8 @@ class ReaderBridgeProxy {
     }
   }
 
-  public onRenderDone(_notePath: string): void {
-    // Hook for render completion metrics
+  public onRenderDone(notePath: string): void {
+    this.onDoneCb(notePath);
   }
 
   public onExternalLink(_url: string): void {
@@ -91,6 +94,8 @@ export struct MarkdownWebView {
   @Prop @Watch('onContentOrThemeChanged') markdown: string = '';
   @Prop @Watch('onContentOrThemeChanged') notePath: string = '';
   @Prop @Watch('onThemeChanged') isDark: boolean = false;
+  @Prop @Watch('onContentOrThemeChanged') paused: boolean = false;
+  @Prop printMode: boolean = false;
   @Prop scrollToHeading: string = '';
 
   controller: webview.WebviewController = new webview.WebviewController();
@@ -99,30 +104,45 @@ export struct MarkdownWebView {
   onSwipeBlockedChange: (blocked: boolean) => void = () => {};
   onControllerReady: (ctrl: webview.WebviewController) => void = () => {};
 
+  onPrintReady: (ctrl: webview.WebviewController) => void = () => {};
+  private initialUrl: string = '';
   private webReady: boolean = false;
   private bridge: ReaderBridgeProxy | null = null;
 
   aboutToAppear(): void {
+    // Keep the same document when the app theme or edit mode changes.
+    const query = this.printMode ? 'print=1' : (this.isDark ? 'theme=dark' : 'theme=light');
+    this.initialUrl = `${AppConstants.APP_ORIGIN}index.html?${query}`;
     this.bridge = new ReaderBridgeProxy(
       (payload: WebLinkClickPayload) => this.onLinkClick(payload),
       (toc: TocItem[]) => this.onTocReady(toc),
       (blocked: boolean) => this.onSwipeBlockedChange(blocked),
-      () => {
-        this.webReady = true;
-        this.pushRenderToWeb();
+      () => this.startReader(),
+      (path: string) => {
+        if (this.printMode && path === this.notePath) {
+          // Return from the synchronous JS bridge before calling ArkWeb again.
+          setTimeout(() => this.onPrintReady(this.controller), 0);
+        }
       }
     );
     this.onControllerReady(this.controller);
   }
 
+  private startReader(): void {
+    if (!this.webReady) {
+      this.webReady = true;
+      this.onContentOrThemeChanged();
+    }
+  }
+
   private onContentOrThemeChanged(): void {
-    if (this.webReady) {
+    if (this.webReady && !this.paused) {
       this.pushRenderToWeb();
     }
   }
 
   private onThemeChanged(): void {
-    if (!this.webReady) {
+    if (!this.webReady || this.printMode || this.paused) {
       return;
     }
     const themeStr = this.isDark ? 'dark' : 'light';
@@ -136,7 +156,7 @@ export struct MarkdownWebView {
         vault.listMarkdownFiles(), (path: string) => vault.readText(path)) : [],
       markdown: this.markdown,
       notePath: this.notePath,
-      theme: this.isDark ? 'dark' : 'light',
+      theme: !this.printMode && this.isDark ? 'dark' : 'light',
       scrollToHeading: this.scrollToHeading
     };
     const payload = JSON.stringify(msg);
@@ -203,8 +223,10 @@ export struct MarkdownWebView {
   }
 
   build() {
-    Web({ src: `${AppConstants.APP_ORIGIN}index.html`, controller: this.controller })
+    Web({ src: this.initialUrl, controller: this.controller })
       .javaScriptAccess(true)
+      .darkMode(WebDarkMode.Off)
+      .forceDarkAccess(false)
       .domStorageAccess(true)
       .cacheMode(CacheMode.None)
       .zoomAccess(true)
@@ -220,12 +242,10 @@ export struct MarkdownWebView {
         }
         return this.handleInterceptRequest(event.request.getRequestUrl());
       })
-      .onPageEnd(() => {
-        this.webReady = true;
-        this.pushRenderToWeb();
-      })
+      .onPageEnd(() => this.startReader())
+      .enabled(!this.paused)
       .width('100%')
       .height('100%')
-      .backgroundColor(this.isDark ? '#16181A' : '#FAF8F5')
+      .backgroundColor(this.printMode ? '#FFFFFF' : (this.isDark ? '#16181A' : '#FAF8F5'))
   }
 }
