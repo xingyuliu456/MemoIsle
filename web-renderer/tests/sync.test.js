@@ -130,6 +130,24 @@ describe('multi-vault sandbox with mocked HarmonyOS kits', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('renames the display name only, including inactive vaults, and rejects invalid names', async () => {
+    await VaultSession.init(ctx);
+    VaultManager.getInstance().writeText('笔记.md', '正文');
+    VaultSession.rememberView('default', '笔记.md', 230);
+    VaultSession.update('default', true, ['资料']);
+    const before = VaultSession.current();
+    const other = VaultSession.create('课程', false);
+    for (const name of ['  ', '课程 ', '长'.repeat(41)]) {
+      expect(() => VaultSession.rename('default', name)).toThrow();
+    }
+    VaultSession.rename('default', '  我的笔记  ');
+    VaultSession.rename(other, '学期项目');
+    await VaultSession.init(ctx);
+    expect(VaultSession.current()).toEqual({ ...before, name: '我的笔记' });
+    expect(VaultSession.list().find(v => v.id === other).name).toBe('学期项目');
+    expect(VaultManager.getInstance().readText('笔记.md')).toBe('正文');
+  });
+
   it('restores last note and fractional tree offset independently after restart and switching', async () => {
     await VaultSession.init(ctx);
     VaultManager.getInstance().writeText('课程/B.md', 'B');

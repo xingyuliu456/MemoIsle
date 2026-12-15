@@ -11,6 +11,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         index: path.resolve(__dirname, 'index.html'),
+        live: path.resolve(__dirname, 'live.html'),
         graph: path.resolve(__dirname, 'graph.html')
       }
     }

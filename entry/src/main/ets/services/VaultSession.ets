@@ -115,6 +115,19 @@ export class VaultSession {
     }
   }
 
+  public static rename(id: string, name: string): void {
+    const info = VaultSession.find(id);
+    const clean = name.trim();
+    if (!clean || clean.length > 40 || VaultSession.list().some((v: VaultInfo) => v.id !== id && v.name === clean)) {
+      throw new Error('请输入 1 至 40 个字符且不重复的仓库名');
+    }
+    if (VaultSession.switching) throw new Error('请等待仓库切换完成');
+    const updated: VaultInfo = { id, name: clean, readOnly: info.readOnly, expanded: info.expanded,
+      lastNote: info.lastNote, treeOffset: info.treeOffset };
+    VaultSession.save({ activeId: VaultSession.current().id,
+      vaults: VaultSession.list().map((v: VaultInfo) => v.id === id ? updated : v) });
+  }
+
   public static create(name: string, readOnly: boolean): string {
     if (VaultSession.switching || SyncEngine.getInstance().busy()) {
       throw new Error('请等待同步完成再新建仓库');

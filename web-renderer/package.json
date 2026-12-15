@@ -1,6 +1,6 @@
 {
   "name": "memoisle-web-renderer",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,13 @@
     "typecheck": "node typecheck.mjs"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/markdown": "^1.8.3",
+    "dompurify": "^3.5.1",
     "highlight.js": "^11.11.1",
     "katex": "^0.16.21",
     "markdown-it": "^14.1.0",

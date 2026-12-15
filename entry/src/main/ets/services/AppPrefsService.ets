@@ -3,6 +3,8 @@ import { preferences } from '@kit.ArkData';
 import { AppConstants, StorageKeys } from '../common/Constants';
 import { ThemePreference } from '../common/ThemeManager';
 
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
+
 const KEY_THEME_PREF = 'app_theme_pref';
 
 export class AppPrefsService {
@@ -15,8 +17,19 @@ export class AppPrefsService {
       if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') {
         AppStorage.setOrCreate<ThemePreference>(StorageKeys.THEME_PREF, savedTheme);
       }
+      const saved = await AppPrefsService.prefs.get(DISPLAY_KEY, '{}') as string;
+      AppStorage.setOrCreate<DisplayPrefs>(DISPLAY_KEY, new DisplayPrefs(JSON.parse(saved) as DisplayPrefs));
     } catch {
       // Keep default AppStorage values
+    }
+  }
+
+  public static async setDisplay(value: DisplayPrefs): Promise<void> {
+    const copy = new DisplayPrefs(value);
+    AppStorage.setOrCreate<DisplayPrefs>(DISPLAY_KEY, copy);
+    if (AppPrefsService.prefs) {
+      AppPrefsService.prefs.putSync(DISPLAY_KEY, JSON.stringify(copy));
+      await AppPrefsService.prefs.flush();
     }
   }
 

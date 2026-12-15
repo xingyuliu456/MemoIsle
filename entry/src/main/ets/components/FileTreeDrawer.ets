@@ -1,3 +1,5 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
+import { DrawerTapGuard } from '../common/DrawerTapGuard';
 import { FileTreeNode } from '../models/VaultModels';
 import { VaultSession } from '../services/VaultSession';
 import { GlassSurface } from '../common/GlassSurface';
@@ -11,6 +13,8 @@ interface FlatTreeRow {
 
 @Component
 export struct FileTreeDrawer {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
+  private tapGuard: DrawerTapGuard = new DrawerTapGuard();
   @Prop nodes: FileTreeNode[] = [];
   @Prop treeVersion: number = 0;
   @Prop activePath: string = '';
@@ -168,7 +172,7 @@ export struct FileTreeDrawer {
           .height(16)
           .fillColor(this.palette.textSecondary)
         Text('全局搜索笔记、标题与正文...')
-          .fontSize(14)
+          .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.palette.textSecondary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -179,7 +183,7 @@ export struct FileTreeDrawer {
       .borderRadius(19)
       .attributeModifier(new GlassSurface<RowAttribute>(this.palette))
       .layoutWeight(1)
-      .onClick(() => this.onOpenSearch())
+      .onClick(() => { if (this.tapGuard.allow()) this.onOpenSearch(); })
 
       if (this.showCloseButton) {
         Button({ type: ButtonType.Circle }) {
@@ -192,7 +196,7 @@ export struct FileTreeDrawer {
         .height(38)
         .buttonStyle(ButtonStyleMode.NORMAL)
         .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
-        .onClick(() => this.onCloseDrawer())
+        .onClick(() => { if (this.tapGuard.allow()) this.onCloseDrawer(); })
       }
     }
     .width('100%')
@@ -233,7 +237,7 @@ export struct FileTreeDrawer {
               }
 
               Text(row.node.name)
-                .fontSize(15)
+                .fontSize(this.prefs.uiSize * 15 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontWeight(
                   row.node.isDirectory || this.activePath === row.node.path ? FontWeight.Medium : FontWeight.Normal
                 )
@@ -266,6 +270,7 @@ export struct FileTreeDrawer {
             .borderRadius(11)
             .backgroundColor(this.activePath === row.node.path ? this.palette.accentSoft : Color.Transparent)
             .onClick(() => {
+              if (!this.tapGuard.allow()) return;
               if (row.node.isDirectory) {
                 this.toggleFolder(row.node.path);
               } else {
@@ -303,7 +308,7 @@ export struct FileTreeDrawer {
       if (this.nodes.length === 0) {
         Column() {
           Text('仓库暂无笔记\n点击下方同步图标拉取你的远程仓库')
-            .fontSize(13)
+            .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .fontColor(this.palette.textSecondary)
             .textAlign(TextAlign.Center)
             .margin({ top: 72 })
@@ -316,32 +321,31 @@ export struct FileTreeDrawer {
         }, (id: string) => id)
       }
 
-      // Bottom Floating Glass Action Dock (Obsidian-inspired icon rhythm + HarmonyOS frosted material)
       Column({ space: 10 }) {
-        // Icon Action Row
-        Row() {
+        // Explicit square touch targets keep circular buttons centered at every drawer width.
+        Row({ space: 8 }) {
           if (!this.readOnlyMode) {
             Button({ type: ButtonType.Circle }) {
               Image($r('app.media.ic_new_note'))
-                .width(28)
-                .height(28)
+                .width(25)
+                .height(25)
                 .fillColor(this.palette.textPrimary)
             }
-            .width(48)
-            .height(48)
+            .width(44)
+            .height(44)
             .backgroundColor(Color.Transparent)
-            .onClick(() => this.onCreateNote(''))
+            .onClick(() => { if (this.tapGuard.allow()) this.onCreateNote(''); })
 
             Button({ type: ButtonType.Circle }) {
               Image($r('app.media.ic_new_folder'))
-                .width(28)
-                .height(28)
+                .width(25)
+                .height(25)
                 .fillColor(this.palette.textPrimary)
             }
-            .width(48)
-            .height(48)
+            .width(44)
+            .height(44)
             .backgroundColor(Color.Transparent)
-            .onClick(() => this.onCreateFolder(''))
+            .onClick(() => { if (this.tapGuard.allow()) this.onCreateFolder(''); })
           }
 
           Button({ type: ButtonType.Circle }) {
@@ -350,37 +354,37 @@ export struct FileTreeDrawer {
                 ? $r('app.media.ic_collapse_all')
                 : $r('app.media.ic_expand_all')
             )
-              .width(28)
-              .height(28)
+              .width(25)
+              .height(25)
               .fillColor(this.palette.textPrimary)
           }
-          .width(48)
-          .height(48)
+          .width(44)
+          .height(44)
           .backgroundColor(Color.Transparent)
-          .onClick(() => this.toggleExpandAll())
+          .onClick(() => { if (this.tapGuard.allow()) this.toggleExpandAll(); })
 
           Button({ type: ButtonType.Circle }) {
             Image($r('app.media.ic_graph'))
-              .width(28)
-              .height(28)
+              .width(25)
+              .height(25)
               .fillColor(this.palette.textPrimary)
           }
-          .width(48)
-          .height(48)
+          .width(44)
+          .height(44)
           .backgroundColor(Color.Transparent)
-          .onClick(() => this.onOpenGraph())
+          .onClick(() => { if (this.tapGuard.allow()) this.onOpenGraph(); })
 
           Button({ type: ButtonType.Circle }) {
             Stack({ alignContent: Alignment.TopEnd }) {
               if (this.isSyncing) {
                 LoadingProgress()
-                  .width(28)
-                  .height(28)
+                  .width(25)
+                  .height(25)
                   .color(this.palette.accent)
               } else {
                 Image($r('app.media.ic_sync'))
-                  .width(28)
-                  .height(28)
+                  .width(25)
+                  .height(25)
                   .fillColor(this.dirtyCount > 0 && !this.readOnlyMode ? this.palette.accent : this.palette.textPrimary)
               }
               if (!this.isSyncing && this.dirtyCount > 0 && !this.readOnlyMode) {
@@ -392,17 +396,14 @@ export struct FileTreeDrawer {
               }
             }
           }
-          .width(48)
-          .height(48)
+          .width(44)
+          .height(44)
           .backgroundColor(Color.Transparent)
           .enabled(!this.isSyncing)
-          .onClick(() => this.onTriggerSync())
+          .onClick(() => { if (this.tapGuard.allow()) this.onTriggerSync(); })
         }
         .width('100%')
-        .justifyContent(FlexAlign.SpaceEvenly)
-        .padding({ top: 4, bottom: 4 })
-        .borderRadius(28)
-        .attributeModifier(new GlassSurface<RowAttribute>(this.palette, 'bar'))
+        .justifyContent(FlexAlign.Center)
 
         // Vault Summary + Settings Row
         Row({ space: 10 }) {
@@ -410,13 +411,13 @@ export struct FileTreeDrawer {
             Row({ space: 6 }) {
               Text(this.vaultName)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-                .fontSize(16)
+                .fontSize(this.prefs.uiSize * 16 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.palette.textPrimary)
               Image($r('app.media.ic_chevron_down')).width(16).height(16).fillColor(this.palette.textSecondary)
               if (this.readOnlyMode) {
                 Text('只读')
-                  .fontSize(10)
+                  .fontSize(this.prefs.uiSize * 10 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.palette.accent)
                   .backgroundColor(this.palette.accentSoft)
@@ -425,12 +426,12 @@ export struct FileTreeDrawer {
               }
             }
             Text(`${this.fileCount} 个文件，${this.folderCount} 个文件夹`)
-              .fontSize(12)
+              .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontColor(this.palette.textSecondary)
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          .onClick(() => this.onManageVaults())
+          .onClick(() => { if (this.tapGuard.allow()) this.onManageVaults(); })
           .accessibilityText(`管理仓库，当前为${this.vaultName}`)
 
           Button({ type: ButtonType.Circle }) {
@@ -443,7 +444,7 @@ export struct FileTreeDrawer {
           .height(44)
           .buttonStyle(ButtonStyleMode.NORMAL)
           .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette, 'footer'))
-          .onClick(() => this.onOpenSettings())
+          .onClick(() => { if (this.tapGuard.allow()) this.onOpenSettings(); })
         }
         .width('100%')
         .padding({ left: 4, right: 2 })
@@ -457,9 +458,13 @@ export struct FileTreeDrawer {
     .width('100%')
     .height('100%')
     .backgroundColor(this.palette.bg)
-    .parallelGesture(
-      PanGesture({ direction: PanDirection.Horizontal, distance: 28 })
+    .onTouch((event: TouchEvent) => this.tapGuard.track(event))
+    .priorityGesture(
+      PanGesture({ direction: PanDirection.Horizontal, distance: 16 })
+        .onActionStart(() => this.tapGuard.block())
+        .onActionUpdate(() => this.tapGuard.block())
         .onActionEnd((event: GestureEvent) => {
+          this.tapGuard.block();
           // Swipe left to dismiss the left-side file browser
           if (this.showCloseButton && event.offsetX < -55 && Math.abs(event.offsetX) > Math.abs(event.offsetY) * 1.3) {
             this.onCloseDrawer();

@@ -1,3 +1,5 @@
+import { cssFontFamily } from '../typography';
+
 export interface GraphNodeInput {
   id: string; // vault relative path
   label: string;
@@ -17,6 +19,9 @@ export interface GraphPayload {
   activeNodeId?: string;
   mode?: 'global' | 'local';
   theme?: 'light' | 'dark';
+  accent?: string;
+  uiFont?: string;
+  uiSize?: number;
   searchQuery?: string;
 }
 
@@ -70,6 +75,9 @@ export class ForceGraph {
   private edges: SimEdge[] = [];
   private activeNodeId = '';
   private searchQuery = '';
+  private accent = '';
+  private uiFont = '';
+  private fontScale = 1;
   private theme: 'light' | 'dark' = 'light';
   private isGlobalMode = true;
 
@@ -81,6 +89,8 @@ export class ForceGraph {
   // Simulation
   private alpha = 0;
   private rafId = 0;
+  private redrawQueued = false;
+  private readonly labelWidths = new Map<string, number>();
 
   // Pointer / Touch state
   private pointers = new Map<number, { x: number; y: number }>();
@@ -91,6 +101,7 @@ export class ForceGraph {
   private downX = 0;
   private downY = 0;
   private pinchStartDist = 0;
+  private pinchWorld = { x: 0, y: 0 };
   private pinchStartScale = 1;
   private selectedNode: SimNode | null = null;
 
@@ -132,6 +143,9 @@ export class ForceGraph {
   }
 
   public setData(payload: GraphPayload): void {
+    this.accent = payload.accent || '';
+    this.uiFont = payload.uiFont ? cssFontFamily(payload.uiFont) : '"HarmonyOS Sans SC", sans-serif';
+    this.fontScale = (payload.uiSize || 14) / 14;
     this.onNodeHover(null);
     this.theme = payload.theme ?? this.theme;
     this.activeNodeId = payload.activeNodeId ?? '';
@@ -180,7 +194,7 @@ export class ForceGraph {
       return sim;
     });
 
-    const baseSpringLen = this.nodes.length > 60 ? 142 : 120;
+    const baseSpringLen = this.nodes.length > 60 ? 162 : 132;
     this.edges = [];
     for (const e of rawEdges) {
       const a = nodeMap.get(e.source);
@@ -195,13 +209,14 @@ export class ForceGraph {
     this.seedComponentLayout();
 
     // Synchronously pre-warm layout so the first frame opens spacious & settled
-    this.prewarmSimulation(this.nodes.length > 60 ? 155 : 100);
+    this.labelWidths.clear();
+    this.prewarmSimulation(this.nodes.length > 500 ? 10 : 32);
 
     this.selectedNode = !this.isGlobalMode && this.activeNodeId ? nodeMap.get(this.activeNodeId) ?? null : null;
     this.fitToView();
-    this.alpha = 0.1;
+    this.alpha = this.nodes.length ? 0.24 : 0;
     this.draw();
-    this.startLoop();
+    if (this.nodes.length) this.startLoop();
   }
 
   private seedComponentLayout(): void {
@@ -439,6 +454,7 @@ export class ForceGraph {
         const pts = Array.from(this.pointers.values());
         this.pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         this.pinchStartScale = this.scale;
+        this.pinchWorld = this.screenToWorld((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
         this.draggingNode = null;
         this.isPanning = false;
         return;
@@ -470,11 +486,10 @@ export class ForceGraph {
         const midX = (pts[0].x + pts[1].x) / 2;
         const midY = (pts[0].y + pts[1].y) / 2;
         const nextScale = Math.max(0.1, Math.min(5, this.pinchStartScale * (dist / this.pinchStartDist)));
-        const ratio = nextScale / this.scale;
-        this.offsetX = midX - (midX - this.offsetX) * ratio;
-        this.offsetY = midY - (midY - this.offsetY) * ratio;
+        this.offsetX = midX - this.pinchWorld.x * nextScale;
+        this.offsetY = midY - this.pinchWorld.y * nextScale;
         this.scale = nextScale;
-        this.draw();
+        this.queueDraw();
         return;
       }
 
@@ -484,11 +499,11 @@ export class ForceGraph {
         this.draggingNode.y = w.y;
         this.draggingNode.vx = 0;
         this.draggingNode.vy = 0;
-        this.draw();
+        this.queueDraw();
       } else if (this.isPanning) {
         this.offsetX = e.clientX - this.panStartX;
         this.offsetY = e.clientY - this.panStartY;
-        this.draw();
+        this.queueDraw();
       }
     });
 
@@ -500,7 +515,7 @@ export class ForceGraph {
       } else if (!this.draggingNode && moved < 8 && this.pointers.size === 0) {
         this.selectedNode = null;
         this.onNodeHover(null);
-        this.draw();
+        this.queueDraw();
       }
       this.draggingNode = null;
       this.isPanning = false;
@@ -519,16 +534,25 @@ export class ForceGraph {
         this.offsetX = e.clientX - (e.clientX - this.offsetX) * ratio;
         this.offsetY = e.clientY - (e.clientY - this.offsetY) * ratio;
         this.scale = nextScale;
-        this.draw();
+        this.queueDraw();
       },
       { passive: false }
     );
   }
 
+  private queueDraw(): void {
+    if (this.rafId || this.redrawQueued) return;
+    this.redrawQueued = true;
+    requestAnimationFrame(() => {
+      this.redrawQueued = false;
+      if (!this.rafId) this.draw();
+    });
+  }
+
   private startLoop(): void {
     if (this.rafId) return;
     const tick = () => {
-      this.stepSimulation(0.975);
+      this.stepSimulation(0.935);
       this.draw();
       if (this.alpha > 0.01 || this.draggingNode) {
         this.rafId = requestAnimationFrame(tick);
@@ -541,7 +565,7 @@ export class ForceGraph {
 
   private stepSimulation(decay: number): void {
     const n = this.nodes.length;
-    if (n === 0) return;
+    if (n === 0) { this.alpha = 0; return; }
 
     const isLarge = n > 60;
     const repulsion = isLarge ? 4800 : 2800;
@@ -551,11 +575,14 @@ export class ForceGraph {
     const damping = 0.82;
     const maxSpeed = 28 * Math.max(0.25, this.alpha);
 
-    // Pairwise long-range repulsion + soft collision separation
+    // Sweep on X so distant clusters never enter the repulsion loop.
+    const ordered = this.nodes.slice().sort((a, b) => a.x - b.x);
+    const cutoff = Math.sqrt(cutoffSq);
     for (let i = 0; i < n; i++) {
-      const a = this.nodes[i];
+      const a = ordered[i];
       for (let j = i + 1; j < n; j++) {
-        const b = this.nodes[j];
+        const b = ordered[j];
+        if (b.x - a.x > cutoff) break;
         let dx = b.x - a.x;
         let dy = b.y - a.y;
         let distSq = dx * dx + dy * dy + 0.25;
@@ -565,7 +592,7 @@ export class ForceGraph {
         let force = (repulsion * this.alpha) / distSq;
 
         // Extra soft collision push so nodes never overlap
-        const minSep = a.radius + b.radius + 24;
+        const minSep = a.radius + b.radius + 36;
         if (dist < minSep) {
           force += (minSep - dist) * 0.16 * this.alpha;
         }
@@ -626,6 +653,7 @@ export class ForceGraph {
     ctx.clearRect(0, 0, rect.width, rect.height);
     ctx.fillStyle = isDark ? '#16181A' : '#FAF8F5';
     ctx.fillRect(0, 0, rect.width, rect.height);
+    if (this.nodes.length === 0) return;
 
     ctx.save();
     ctx.translate(this.offsetX, this.offsetY);
@@ -641,30 +669,32 @@ export class ForceGraph {
       }
     }
 
-    // Draw edges (delicate Obsidian-like threads)
-    for (const e of this.edges) {
-      const isHighlighted = Boolean(focusNode && (e.a.id === focusNode.id || e.b.id === focusNode.id));
-      const dimmed = Boolean(focusNode && !isHighlighted);
+    const left = -this.offsetX / this.scale;
+    const right = left + rect.width / this.scale;
+    const topEdge = -this.offsetY / this.scale;
+    const bottom = topEdge + rect.height / this.scale;
+    // Batch the visible edges by stroke style instead of issuing one stroke per edge.
+    const accent = this.accent || (isDark ? '#5BB5B0' : '#2E6F6D');
+    for (let pass = 0; pass < (focusNode ? 2 : 1); pass++) {
       ctx.beginPath();
-      ctx.moveTo(e.a.x, e.a.y);
-      ctx.lineTo(e.b.x, e.b.y);
-      ctx.lineWidth = isHighlighted ? 0.95 / this.scale : 0.5 / this.scale;
-      ctx.strokeStyle = isHighlighted
-        ? isDark
-          ? 'rgba(91, 181, 176, 0.58)'
-          : 'rgba(46, 111, 109, 0.54)'
-        : isDark
-        ? dimmed
-          ? 'rgba(155, 163, 171, 0.08)'
-          : 'rgba(155, 163, 171, 0.18)'
-        : dimmed
-        ? 'rgba(101, 109, 118, 0.08)'
-        : 'rgba(101, 109, 118, 0.17)';
+      for (const e of this.edges) {
+        const highlighted = focusNode && (e.a === focusNode || e.b === focusNode);
+        if (Boolean(highlighted) !== (pass === 1)) continue;
+        if (Math.max(e.a.x, e.b.x) < left || Math.min(e.a.x, e.b.x) > right ||
+            Math.max(e.a.y, e.b.y) < topEdge || Math.min(e.a.y, e.b.y) > bottom) continue;
+        ctx.moveTo(e.a.x, e.a.y);
+        ctx.lineTo(e.b.x, e.b.y);
+      }
+      ctx.lineWidth = (pass ? 0.95 : 0.5) / this.scale;
+      ctx.strokeStyle = pass ? accent + '90' : isDark ?
+        (focusNode ? 'rgba(155, 163, 171, 0.08)' : 'rgba(155, 163, 171, 0.18)') :
+        (focusNode ? 'rgba(101, 109, 118, 0.08)' : 'rgba(101, 109, 118, 0.17)');
       ctx.stroke();
     }
 
     // Draw nodes
     for (const node of this.nodes) {
+      if (node.x < left - 32 || node.x > right + 32 || node.y < topEdge - 32 || node.y > bottom + 32) continue;
       const matchesSearch =
         !this.searchQuery ||
         node.label.toLowerCase().includes(this.searchQuery) ||
@@ -678,7 +708,7 @@ export class ForceGraph {
       if (node.id === this.activeNodeId || node === focusNode) {
         ctx.beginPath();
         ctx.arc(node.x, node.y, radius + 2 / this.scale, 0, Math.PI * 2);
-        ctx.fillStyle = isDark ? 'rgba(91, 181, 176, 0.24)' : 'rgba(46, 111, 109, 0.2)';
+        ctx.fillStyle = accent + '38';
         ctx.fill();
       }
 
@@ -697,11 +727,11 @@ export class ForceGraph {
     ctx.restore();
 
     // Draw in screen space so text measurements and collision boxes use the same units.
-    const fade = Math.max(0, Math.min(1, (this.scale - 0.26) / 0.14));
+    const fade = Math.max(0, Math.min(1, (this.scale - 0.78) / 0.38));
     if (!fade && !focusNode && !this.searchQuery) return;
     ctx.save();
-    const fontPx = Math.min(11.5, 7 + this.scale * 4);
-    ctx.font = `${fontPx}px "HarmonyOS Sans SC", sans-serif`;
+    const fontPx = Math.round(Math.min(12, 8 + this.scale * 2) * this.fontScale);
+    ctx.font = `${fontPx}px ${this.uiFont}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.lineJoin = 'round';
@@ -719,7 +749,16 @@ export class ForceGraph {
       const dy = Math.max(0, -p.y, p.y - rect.height);
       return dx * dx + dy * dy < p.r * p.r;
     });
-    const placed: Array<{ x: number; y: number; half: number }> = [];
+    // Only test collisions with labels and nodes in nearby horizontal bands.
+    const bands = new Map<number, { x: number; half: number }[]>();
+    const band = (y: number) => Math.floor(y / 4);
+    function occupy(x: number, half: number, start: number, end: number) {
+      for (let i = band(start); i <= band(end); i++) {
+        if (!bands.has(i)) bands.set(i, []);
+        bands.get(i)!.push({ x, half });
+      }
+    }
+    for (const dot of visible) occupy(dot.x, dot.r, dot.y - dot.r, dot.y + dot.r);
     const priority = (p: typeof visible[number]) =>
       p.n === focusNode ? 30000 : p.match ? 20000 : p.n.id === this.activeNodeId ? 10000 : p.n.deg;
     visible.sort((a, b) => priority(b) - priority(a));
@@ -727,20 +766,25 @@ export class ForceGraph {
     for (const { n, x, y, r, match } of visible) {
       const highlighted = n === focusNode || match;
       if (!fade && !highlighted) continue;
-      const half = Math.min(ctx.measureText(n.label).width, maxWidth) / 2 + 3;
+      const key = fontPx + ':' + n.label;
+      if (!this.labelWidths.has(key)) this.labelWidths.set(key, ctx.measureText(n.label).width);
+      const half = Math.min(this.labelWidths.get(key)!, maxWidth) / 2 + 3;
       const cx = Math.max(half, Math.min(rect.width - half, x));
       const below = y + r + 3;
       const above = y - r - fontPx - 3;
       const fits = (top: number) => top >= 0 && top + fontPx + 2 <= rect.height;
-      const candidates = [below, above, below + fontPx + 3, above - fontPx - 3].filter(fits);
+      const line = fontPx + 4;
+      const candidates = [below, above, below + line, above - line, below + 2 * line, above - 2 * line].filter(fits);
       // Prefer a free spot, but never discard a name in a crowded cluster.
-      const top = candidates.find(t =>
-        !placed.some(b => Math.abs(t - b.y) < fontPx + 3 && Math.abs(cx - b.x) < half + b.half) &&
-        !visible.some(dot => dot.n !== n && Math.abs(cx - dot.x) < half + dot.r &&
-          t < dot.y + dot.r && t + fontPx > dot.y - dot.r)
-      ) ?? candidates[0] ?? Math.max(0, Math.min(rect.height - fontPx - 2, below));
-      placed.push({ x: cx, y: top, half });
-      ctx.globalAlpha = highlighted ? 1 : fade * 0.86;
+      const free = candidates.find(t => {
+        for (let i = band(t); i <= band(t + fontPx + 1); i++) {
+          if (bands.get(i)?.some(box => Math.abs(cx - box.x) < half + box.half)) return false;
+        }
+        return true;
+      });
+      const top = free ?? candidates[0] ?? Math.max(0, Math.min(rect.height - fontPx - 2, below));
+      occupy(cx, half, top, top + fontPx + 1);
+      ctx.globalAlpha = highlighted ? 1 : fade * (free === undefined ? 0.48 : 0.86);
       ctx.strokeText(n.label, cx, top, maxWidth);
       ctx.fillText(n.label, cx, top, maxWidth);
     }

@@ -1,7 +1,9 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { ThemePalette } from '../common/ThemeManager';
 
 @CustomDialog
 export struct NameInputDialog {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
   controller: CustomDialogController;
   @Prop title: string = '请输入名称';
   @Prop placeholder: string = '';
@@ -31,14 +33,14 @@ export struct NameInputDialog {
   build() {
     Column({ space: 14 }) {
       Text(this.title)
-        .fontSize(17)
+        .fontSize(this.prefs.uiSize * 17 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontWeight(FontWeight.Bold)
         .fontColor(this.palette.textPrimary)
         .width('100%')
 
       TextInput({ text: this.inputVal, placeholder: this.placeholder })
         .height(42)
-        .fontSize(15)
+        .fontSize(this.prefs.uiSize * 15 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontColor(this.palette.textPrimary)
         .backgroundColor(this.palette.surface)
         .borderRadius(10)

@@ -1,3 +1,4 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { promptAction, router } from '@kit.ArkUI';
 import { AppConstants, StorageKeys } from '../common/Constants';
 import { ThemeManager, ThemePalette, ThemePreference } from '../common/ThemeManager';
@@ -9,6 +10,7 @@ import { SyncEngine } from '../services/sync/SyncEngine';
 @Entry
 @Component
 struct SyncConfigPage {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
   @StorageProp(StorageKeys.COLOR_MODE) colorMode: number = 0;
   @StorageProp(StorageKeys.THEME_PREF) themePref: ThemePreference = 'system';
 
@@ -27,7 +29,7 @@ struct SyncConfigPage {
   @State progressTotal: number = 1;
 
   private getPalette(): ThemePalette {
-    return ThemeManager.getPalette(this.colorMode, this.themePref);
+    return ThemeManager.getPalette(this.colorMode, this.themePref, this.prefs.accent);
   }
 
   aboutToAppear(): void {
@@ -182,7 +184,7 @@ struct SyncConfigPage {
         .onClick(() => router.back())
 
         Text(`Git 同步 · ${VaultSession.current().name}`)
-          .fontSize(18)
+          .fontSize(this.prefs.uiSize * 18 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontWeight(FontWeight.Bold)
           .fontColor(this.getPalette().textPrimary)
           .layoutWeight(1)
@@ -196,11 +198,11 @@ struct SyncConfigPage {
         Column({ space: 16 }) {
           Column({ space: 4 }) {
             Text('安全与隐私说明')
-              .fontSize(14)
+              .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().accent)
             Text('每个本地仓库独立保存笔记和令牌。自建服务或代理会收到令牌，请核对下方 API 地址。令牌优先存入系统安全存储，不可用时回退至本机应用沙箱。')
-              .fontSize(12)
+              .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontColor(this.getPalette().textSecondary)
           }
           .width('100%')
@@ -211,7 +213,7 @@ struct SyncConfigPage {
 
           Column({ space: 6 }) {
             Text('Git 仓库地址')
-              .fontSize(13)
+              .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)
             TextInput({
@@ -219,7 +221,7 @@ struct SyncConfigPage {
               placeholder: 'https://gitee.com/你的用户名/仓库名.git'
             })
               .height(44)
-              .fontSize(14)
+              .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontColor(this.getPalette().textPrimary)
               .backgroundColor(this.getPalette().surface)
               .borderRadius(10)
@@ -237,9 +239,9 @@ struct SyncConfigPage {
           if (parseRepoUrl(this.repoUrl)?.provider === 'github') {
             Column({ space: 6 }) {
               Text('GitHub API 代理（可选，仅填写可信的 HTTPS 地址）')
-                .fontSize(13).fontColor(this.getPalette().textPrimary)
+                .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans').fontColor(this.getPalette().textPrimary)
               TextInput({ text: this.mirror, placeholder: '默认 https://api.github.com' })
-                .height(44).fontSize(14).fontColor(this.getPalette().textPrimary)
+                .height(44).fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans').fontColor(this.getPalette().textPrimary)
                 .backgroundColor(this.getPalette().surface).borderRadius(10)
                 .onChange((value: string) => {
                   this.mirror = value;
@@ -251,12 +253,12 @@ struct SyncConfigPage {
 
           Column({ space: 6 }) {
             Text('目标分支名称')
-              .fontSize(13)
+              .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)
             TextInput({ text: this.branch, placeholder: 'main 或 master' })
               .height(44)
-              .fontSize(14)
+              .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontColor(this.getPalette().textPrimary)
               .backgroundColor(this.getPalette().surface)
               .borderRadius(10)
@@ -270,7 +272,7 @@ struct SyncConfigPage {
 
           Column({ space: 6 }) {
             Text(this.description())
-              .fontSize(13)
+              .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontWeight(FontWeight.Medium)
               .fontColor(this.getPalette().textPrimary)
             TextInput({
@@ -279,7 +281,7 @@ struct SyncConfigPage {
             })
               .type(InputType.Password)
               .height(44)
-              .fontSize(14)
+              .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontColor(this.getPalette().textPrimary)
               .backgroundColor(this.getPalette().surface)
               .borderRadius(10)
@@ -293,10 +295,10 @@ struct SyncConfigPage {
           Row() {
             Column({ space: 2 }) {
               Text('应用切回前台时自动拉取更新')
-                .fontSize(14)
+                .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontColor(this.getPalette().textPrimary)
               Text('仅增量拉取远端新内容，不自动推送本地改动')
-                .fontSize(12)
+                .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontColor(this.getPalette().textSecondary)
             }
             .alignItems(HorizontalAlign.Start)
@@ -316,13 +318,13 @@ struct SyncConfigPage {
           if (this.statusMessage) {
             Column({ space: 10 }) {
               Text(this.statusMessage)
-                .fontSize(13)
+                .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontColor(this.getPalette().textPrimary)
               if (this.suggestedBranch) {
                 Button(`一键改用远端默认分支「${this.suggestedBranch}」`)
                   .type(ButtonType.Capsule)
                   .height(34)
-                  .fontSize(12)
+                  .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontColor('#FFFFFF')
                   .backgroundColor(this.getPalette().warning)
                   .onClick(() => {
@@ -373,6 +375,8 @@ struct SyncConfigPage {
         .padding(16)
       }
       .layoutWeight(1)
+      .width('100%')
+      .align(Alignment.TopStart)
     }
     .width('100%')
     .height('100%')

@@ -1,3 +1,6 @@
+import { MarkdownWebView } from './MarkdownWebView';
+import { webview } from '@kit.ArkWeb';
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { ThemePalette } from '../common/ThemeManager';
 
 interface ToolbarAction {
@@ -22,7 +25,22 @@ const TOOLBAR_ACTIONS: ToolbarAction[] = [
 
 @Component
 export struct MarkdownEditor {
-  @Link content: string;
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
+  @Prop content: string = '';
+  @Prop notePath: string = '';
+  @State live: boolean = false;
+  private liveController: webview.WebviewController = new webview.WebviewController();
+
+  aboutToAppear(): void {
+    this.live = this.prefs.live;
+  }
+
+  private command(action: string, snippet: string = ''): void {
+    void this.liveController.runJavaScript(
+      `window.MemoIsleReader?.command(${JSON.stringify(action)}, ${JSON.stringify(snippet)})`
+    );
+  }
+
   @Prop palette: ThemePalette = {
     bg: '#FAF8F5',
     surface: '#F2EFE9',
@@ -54,6 +72,10 @@ export struct MarkdownEditor {
   }
 
   private applySnippet(snippet: string): void {
+    if (this.live) {
+      this.command('insert', snippet);
+      return;
+    }
     this.pushHistory(this.content);
     const updated = this.content + snippet;
     this.content = updated;
@@ -61,6 +83,7 @@ export struct MarkdownEditor {
   }
 
   private handleUndo(): void {
+    if (this.live) { this.command('undo'); return; }
     if (this.undoStack.length === 0) {
       return;
     }
@@ -72,6 +95,7 @@ export struct MarkdownEditor {
   }
 
   private handleRedo(): void {
+    if (this.live) { this.command('redo'); return; }
     if (this.redoStack.length === 0) {
       return;
     }
@@ -96,31 +120,54 @@ export struct MarkdownEditor {
     Column() {
       // Edit mode warning strip
       Row() {
-        Text('编辑模式 · 修改将保存在本地沙箱并标记为待同步')
-          .fontSize(12)
-          .fontColor(this.palette.warning)
+        Text(this.live ? '实时预览 · 本地自动保存' : '源码模式 · 本地自动保存')
+          .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
+          .fontColor(this.palette.textSecondary).layoutWeight(1)
+        Button(this.live ? '切换到源码' : '切换到实时预览')
+          .fontSize(this.prefs.uiSize - 2).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
+          .fontColor(this.palette.accent).backgroundColor(this.palette.accentSoft).height(32)
+          .onClick(() => {
+            this.undoStack = [];
+            this.redoStack = [];
+            if (!this.live) this.liveController = new webview.WebviewController();
+            this.live = !this.live;
+          })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 6, bottom: 6 })
       .backgroundColor(this.palette.surface)
 
-      // Source TextArea
-      TextArea({ text: this.content, placeholder: '开始编写 Markdown 笔记...' })
-        .fontSize(15)
-        .fontColor(this.palette.textPrimary)
-        .placeholderColor(this.palette.textSecondary)
-        .backgroundColor(this.palette.bg)
-        .caretColor(this.palette.accent)
-        .padding({ left: 16, right: 16, top: 12, bottom: 20 })
-        .width('100%')
-        .layoutWeight(1)
-        .onChange((val: string) => {
-          if (val !== this.content) {
-            this.pushHistory(this.content);
-            this.content = val;
-            this.onContentEdited(val);
+      if (this.live) {
+        MarkdownWebView({
+          liveMode: true,
+          controller: this.liveController,
+          markdown: this.content,
+          notePath: this.notePath,
+          isDark: this.palette.isDark,
+          onEdit: (text: string) => {
+            this.content = text;
+            this.onContentEdited(text);
           }
-        })
+        }).layoutWeight(1)
+      } else {
+        // Source TextArea
+        TextArea({ text: this.content, placeholder: '开始编写 Markdown 笔记...' })
+          .fontSize(this.prefs.bodySize).fontFamily(this.prefs.bodyFont || 'HarmonyOS Sans')
+          .fontColor(this.palette.textPrimary)
+          .placeholderColor(this.palette.textSecondary)
+          .backgroundColor(this.palette.bg)
+          .caretColor(this.palette.accent)
+          .padding({ left: 16, right: 16, top: 12, bottom: 20 })
+          .width('100%')
+          .layoutWeight(1)
+          .onChange((val: string) => {
+            if (val !== this.content) {
+              this.pushHistory(this.content);
+              this.content = val;
+              this.onContentEdited(val);
+            }
+          })
+      }
 
       // Optional inline Wikilink candidate bar
       if (this.showWikiPicker) {
@@ -128,7 +175,7 @@ export struct MarkdownEditor {
           Row() {
             TextInput({ placeholder: '搜索要插入的双链笔记...', text: this.wikiQuery })
               .height(34)
-              .fontSize(13)
+              .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .layoutWeight(1)
               .onChange((v: string) => {
                 this.wikiQuery = v;
@@ -136,7 +183,7 @@ export struct MarkdownEditor {
             Button('关闭')
               .type(ButtonType.Normal)
               .height(32)
-              .fontSize(12)
+              .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontColor(this.palette.textSecondary)
               .backgroundColor(Color.Transparent)
               .onClick(() => {
@@ -151,7 +198,7 @@ export struct MarkdownEditor {
             ForEach(this.getFilteredWikiNames(), (name: string) => {
               ListItem() {
                 Text(`[[${name}]]`)
-                  .fontSize(13)
+                  .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontColor(this.palette.accent)
                   .padding({ left: 14, right: 14, top: 8, bottom: 8 })
                   .width('100%')
@@ -180,7 +227,7 @@ export struct MarkdownEditor {
             Button(item.label)
               .type(ButtonType.Capsule)
               .height(32)
-              .fontSize(12)
+              .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
               .fontColor(this.palette.textPrimary)
               .backgroundColor(this.palette.surfaceElevated)
               .border({ width: 1, color: this.palette.border })

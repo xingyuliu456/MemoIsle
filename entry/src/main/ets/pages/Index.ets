@@ -1,3 +1,4 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
@@ -25,6 +26,7 @@ import { NameInputDialog } from '../components/FileActionDialogs';
 @Entry
 @Component
 struct Index {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
   @StorageProp(StorageKeys.COLOR_MODE) colorMode: number = 0;
   @StorageProp(StorageKeys.THEME_PREF) themePref: ThemePreference = 'system';
   @StorageProp(StorageKeys.READ_ONLY_MODE) @Watch('onReadOnlyChanged') readOnlyMode: boolean = false;
@@ -57,7 +59,7 @@ struct Index {
   @State syncBannerText: string = '';
   @State conflictQueue: ConflictItem[] = [];
 
-  private swipeBlockedByCodeBlock: boolean = false;
+  private readerSwipeBlocked: boolean = false;
   @State exporting: boolean = false;
   private printPath: string = '';
   private printContent: string = '';
@@ -69,12 +71,27 @@ struct Index {
   private nameDialogCtrl: CustomDialogController | null = null;
 
   private getPalette(): ThemePalette {
-    return ThemeManager.getPalette(this.colorMode, this.themePref);
+    return ThemeManager.getPalette(this.colorMode, this.themePref, this.prefs.accent);
+  }
+
+  private pendingEditPath: string = '';
+
+  private useDefaultView(): void {
+    this.isEditMode = !!this.activeNotePath && !this.readOnlyMode && this.prefs.editFirst;
+  }
+
+  onPageHide(): void {
+    this.flushPendingEdit();
+  }
+
+  aboutToDisappear(): void {
+    this.flushPendingEdit();
   }
 
   aboutToAppear(): void {
     this.refreshTree();
     this.ensureValidActiveNote();
+    this.useDefaultView();
   }
 
   onPageShow(): void {
@@ -109,6 +126,7 @@ struct Index {
       builder: VaultPicker({
         onBusyChange: (value: boolean) => { busy = value; },
         palette: this.getPalette(),
+        onRename: (name: string) => { this.vaultName = name; },
         onSwitched: () => {
           this.vaultId = VaultSession.current().id;
           this.vaultName = VaultSession.current().name;
@@ -121,6 +139,7 @@ struct Index {
           this.showOutlineDrawer = false;
           this.refreshTree();
           this.ensureValidActiveNote();
+          this.useDefaultView();
           this.showSidebar = true;
         }
       }),
@@ -189,6 +208,10 @@ struct Index {
 
   private setOutlineVisible(visible: boolean, tab: number = 0): void {
     if (visible) {
+      if (this.isEditMode) {
+        this.flushPendingEdit();
+        this.isEditMode = false;
+      }
       this.outlineInitialTab = tab;
       void this.refreshLinksForActiveNote();
     }
@@ -236,8 +259,9 @@ struct Index {
   }
 
   private onExternalActiveNoteChanged(): void {
+    this.flushPendingEdit();
+    this.useDefaultView();
     if (this.activeNotePath) {
-      this.isEditMode = false;
       this.loadNoteFromDisk(this.activeNotePath);
       if (!this.isTabletWidth) {
         this.showSidebar = false;
@@ -262,6 +286,8 @@ struct Index {
     this.pendingScrollHeading = heading;
     this.activeNotePath = relPath;
     this.loadNoteFromDisk(relPath);
+    if (!heading) this.useDefaultView();
+    else this.isEditMode = false;
     if (!this.isTabletWidth) {
       this.setSidebarVisible(false);
     }
@@ -306,24 +332,19 @@ struct Index {
     if (this.saveDebounceTimer !== -1) {
       clearTimeout(this.saveDebounceTimer);
     }
-    const targetPath = this.activeNotePath;
-    this.saveDebounceTimer = setTimeout(() => {
-      this.saveDebounceTimer = -1;
-      if (targetPath) {
-        VaultManager.getInstance().writeText(targetPath, newText);
-        SyncEngine.getInstance().markLocalModified(targetPath);
-        void IndexService.getInstance().indexNote(targetPath);
-      }
-    }, 400);
+    this.pendingEditPath = this.activeNotePath;
+    this.saveDebounceTimer = setTimeout(() => this.flushPendingEdit(), 400);
   }
 
   private flushPendingEdit(): void {
-    if (this.saveDebounceTimer !== -1 && this.activeNotePath) {
-      clearTimeout(this.saveDebounceTimer);
-      this.saveDebounceTimer = -1;
-      VaultManager.getInstance().writeText(this.activeNotePath, this.noteContent);
-      SyncEngine.getInstance().markLocalModified(this.activeNotePath);
-      void IndexService.getInstance().indexNote(this.activeNotePath);
+    if (this.saveDebounceTimer === -1) return;
+    clearTimeout(this.saveDebounceTimer);
+    this.saveDebounceTimer = -1;
+    const path = this.pendingEditPath;
+    if (path) {
+      VaultManager.getInstance().writeText(path, this.noteContent);
+      SyncEngine.getInstance().markLocalModified(path);
+      void IndexService.getInstance().indexNote(path);
     }
   }
 
@@ -339,6 +360,7 @@ struct Index {
 
   private async triggerSync(): Promise<void> {
     this.flushPendingEdit();
+    this.isEditMode = false;
     const engine = SyncEngine.getInstance();
     if (!engine.isConfigured()) {
       void router.pushUrl({ url: 'pages/SyncConfigPage' });
@@ -492,6 +514,7 @@ struct Index {
           try {
             const vault = VaultManager.getInstance();
             const oldChildFiles = node.isDirectory ? vault.listFilesUnder(node.path) : [];
+            this.flushPendingEdit();
             vault.renamePath(node.path, newRel);
             if (node.isDirectory) {
               this.expandedFolders = this.expandedFolders.map((p: string) =>
@@ -562,6 +585,7 @@ struct Index {
                   void IndexService.getInstance().removeNoteFromIndex(fp);
                 }
               }
+              this.flushPendingEdit();
               vault.deletePath(node.path);
               this.expandedFolders = this.expandedFolders.filter((p: string) =>
                 p !== node.path && !p.startsWith(node.path + '/'));
@@ -570,6 +594,7 @@ struct Index {
                 this.noteContent = '';
               }
             } else {
+              this.flushPendingEdit();
               vault.deletePath(node.path);
               SyncEngine.getInstance().markLocalDeleted(node.path);
               void IndexService.getInstance().removeNoteFromIndex(node.path);
@@ -703,14 +728,14 @@ struct Index {
       // Center: Note Title & Folder Path
       Column() {
         Text(this.activeNotePath ? PathUtils.stem(this.activeNotePath) : '知屿')
-          .fontSize(16)
+          .fontSize(this.prefs.uiSize * 16 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontWeight(FontWeight.Bold)
           .fontColor(this.getPalette().textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.activeNotePath) {
           Text(PathUtils.dirname(this.activeNotePath) || '根目录')
-            .fontSize(11)
+            .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .fontColor(this.getPalette().textSecondary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -783,7 +808,7 @@ struct Index {
         Row({ space: 8 }) {
           LoadingProgress().width(16).height(16).color(this.getPalette().accent)
           Text(this.syncBannerText)
-            .fontSize(12)
+            .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .fontColor(this.getPalette().accent)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -808,33 +833,38 @@ struct Index {
             this.tocItems = toc;
           },
           onSwipeBlockedChange: (blocked: boolean) => {
-            this.swipeBlockedByCodeBlock = blocked;
+            this.readerSwipeBlocked = blocked;
           },
           onControllerReady: (ctrl: webview.WebviewController) => {
             this.webController = ctrl;
           }
         })
         if (this.isEditMode && !this.readOnlyMode) {
-          MarkdownEditor({
-            content: $noteContent,
-            palette: this.getPalette(),
-            allNoteNames: this.allNoteNames,
-            onContentEdited: (text: string) => this.handleContentEdited(text),
-            onPickImage: async (): Promise<string> => {
-              try {
-                const res = await AttachmentService.pickAndSaveImage(this.activeNotePath);
-                if (res) {
-                  SyncEngine.getInstance().markLocalModified(res.relativeVaultPath);
-                  promptAction.showToast({ message: '图片已保存至 ./assets' });
-                  return res.markdownSnippet;
+          ForEach([this.vaultId + ':' + this.activeNotePath], (key: string) => {
+            MarkdownEditor({
+              content: this.noteContent,
+              notePath: this.activeNotePath,
+              palette: this.getPalette(),
+              allNoteNames: this.allNoteNames,
+              onContentEdited: (text: string) => {
+                if (this.isEditMode && key === this.vaultId + ':' + this.activeNotePath) this.handleContentEdited(text);
+              },
+              onPickImage: async (): Promise<string> => {
+                try {
+                  const res = await AttachmentService.pickAndSaveImage(this.activeNotePath);
+                  if (res) {
+                    SyncEngine.getInstance().markLocalModified(res.relativeVaultPath);
+                    promptAction.showToast({ message: '图片已保存至 ./assets' });
+                    return res.markdownSnippet;
+                  }
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  promptAction.showToast({ message: `插入图片失败: ${msg}` });
                 }
-              } catch (err) {
-                const msg = err instanceof Error ? err.message : String(err);
-                promptAction.showToast({ message: `插入图片失败: ${msg}` });
+                return '';
               }
-              return '';
-            }
-          })
+            })
+          }, (key: string) => key)
         }
       }
       .layoutWeight(1)
@@ -851,8 +881,7 @@ struct Index {
       PanGesture({ direction: PanDirection.Horizontal, distance: 25 })
         .onActionEnd((event: GestureEvent) => {
           // Swipe right -> Left File Tree; Swipe left -> Right Outline Drawer
-          // Blocked ONLY when touch started inside a horizontally overflowing <pre> code block
-          if (this.isEditMode || this.swipeBlockedByCodeBlock) {
+          if (this.isEditMode || this.readerSwipeBlocked) {
             return;
           }
           if (Math.abs(event.offsetX) > 55 && Math.abs(event.offsetX) > Math.abs(event.offsetY) * 1.35) {
@@ -1055,7 +1084,7 @@ struct Index {
           })
           Column({ space: 12 }) {
             LoadingProgress().width(32).height(32).color(this.getPalette().accent)
-            Text('正在生成 PDF…').fontSize(14).fontColor(this.getPalette().textSecondary)
+            Text('正在生成 PDF…').fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans').fontColor(this.getPalette().textSecondary)
           }
           .width('100%').height('100%').justifyContent(FlexAlign.Center)
           .backgroundColor(this.getPalette().bg).hitTestBehavior(HitTestMode.Block)

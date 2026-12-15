@@ -54,7 +54,8 @@ describe('graph default view', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('shows every visible label after zoom, even during selection, search and collisions', () => {
     vi.stubGlobal('window', { addEventListener() {}, devicePixelRatio: 2 });
-    vi.stubGlobal('requestAnimationFrame', () => 1);
+    const frames = [];
+    vi.stubGlobal('requestAnimationFrame', fn => frames.push(fn));
     const handlers = {};
     const labels = [];
     const widths = [];
@@ -65,6 +66,7 @@ describe('graph default view', () => {
     }, { get: (obj, key) => obj[key] ?? (() => {}) });
     const graph = new ForceGraph({ getContext: () => ctx, addEventListener(name, fn) { handlers[name] = fn; },
       getBoundingClientRect: () => ({ width: 375, height: 655 }) }, () => {}, () => {});
+    expect(widths).toEqual([]);
     const nodes = Array.from({ length: 257 }, (_, i) => ({ id: String(i), label: '笔记' + i, folder: '' }));
     graph.setData({ nodes, edges: [{ source: '0', target: '1' }], activeNodeId: '0', theme: 'dark' });
     expect(labels).toEqual([]);
@@ -72,9 +74,10 @@ describe('graph default view', () => {
     graph.setSearch('笔记0');
     expect(labels.map(n => n.label)).toEqual(['笔记0']);
     graph.setSearch('');
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 20; i++) {
       labels.length = 0;
       handlers.wheel({ deltaY: -1, clientX: 188, clientY: 328, preventDefault() {} });
+      frames.splice(0).forEach(fn => fn());
     }
     expect(labels.length).toBeGreaterThan(1);
     const onScreen = () => graph.nodes.filter(n => {

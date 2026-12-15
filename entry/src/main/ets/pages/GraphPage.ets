@@ -1,3 +1,4 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
@@ -14,6 +15,9 @@ interface WebGraphMessage {
   mode: string;
   theme: string;
   searchQuery: string;
+  accent: string;
+  uiFont: string;
+  uiSize: number;
 }
 
 class GraphBridgeProxy {
@@ -37,6 +41,7 @@ class GraphBridgeProxy {
 @Entry
 @Component
 struct GraphPage {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
   @StorageProp(StorageKeys.COLOR_MODE) colorMode: number = 0;
   @StorageProp(StorageKeys.THEME_PREF) themePref: ThemePreference = 'system';
   @StorageProp(StorageKeys.ACTIVE_NOTE_PATH) activeNotePath: string = '';
@@ -50,7 +55,7 @@ struct GraphPage {
   private graphReady: boolean = false;
 
   private getPalette(): ThemePalette {
-    return ThemeManager.getPalette(this.colorMode, this.themePref);
+    return ThemeManager.getPalette(this.colorMode, this.themePref, this.prefs.accent);
   }
 
   aboutToAppear(): void {
@@ -60,6 +65,7 @@ struct GraphPage {
         router.back();
       },
       () => {
+        if (this.graphReady) return;
         this.graphReady = true;
         void this.pushGraphData();
       }
@@ -78,6 +84,9 @@ struct GraphPage {
       activeNodeId: this.activeNotePath,
       mode: this.mode,
       theme: this.getPalette().isDark ? 'dark' : 'light',
+      accent: this.getPalette().accent,
+      uiFont: this.prefs.uiFont,
+      uiSize: this.prefs.uiSize,
       searchQuery: this.searchQuery
     };
     const payload = JSON.stringify(msg);
@@ -127,11 +136,11 @@ struct GraphPage {
 
         Column() {
           Text('知识关系图谱')
-            .fontSize(16)
+            .fontSize(this.prefs.uiSize * 16 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .fontWeight(FontWeight.Bold)
             .fontColor(this.getPalette().textPrimary)
           Text(this.statsText)
-            .fontSize(11)
+            .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .fontColor(this.getPalette().textSecondary)
         }
         .alignItems(HorizontalAlign.Start)
@@ -140,7 +149,7 @@ struct GraphPage {
         Button(this.mode === 'global' ? '全局' : '局部')
           .type(ButtonType.Capsule)
           .height(32)
-          .fontSize(12)
+          .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor('#FFFFFF')
           .backgroundColor(this.getPalette().accent)
           .onClick(() => {
@@ -151,7 +160,7 @@ struct GraphPage {
         Button('重置')
           .type(ButtonType.Capsule)
           .height(32)
-          .fontSize(12)
+          .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.getPalette().textPrimary)
           .backgroundColor(this.getPalette().surface)
           .onClick(() => {
@@ -165,7 +174,7 @@ struct GraphPage {
       Row() {
         TextInput({ text: this.searchQuery, placeholder: '按笔记名或文件夹高亮节点...' })
           .height(36)
-          .fontSize(13)
+          .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.getPalette().textPrimary)
           .backgroundColor(this.getPalette().surface)
           .borderRadius(10)
@@ -198,6 +207,7 @@ struct GraphPage {
           return this.handleInterceptRequest(event.request.getRequestUrl());
         })
         .onPageEnd(() => {
+          if (this.graphReady) return;
           this.graphReady = true;
           void this.pushGraphData();
         })

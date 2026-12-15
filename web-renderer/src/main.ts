@@ -1,9 +1,12 @@
+import { configureMermaid, adaptDarkFlowchart } from './diagrams';
+import { applyTypography, type Typography } from './typography';
 import 'katex/dist/katex.min.css';
 import './styles/paper-ink.css';
+import { isHorizontalScroller } from './swipe';
 import mermaid from 'mermaid';
 import { renderMarkdown, type TocItem } from './markdown/renderer';
 
-export interface RenderPayload {
+export interface RenderPayload extends Typography {
   markdown: string;
   embeds?: { path: string; markdown: string }[];
   notePath: string;
@@ -18,6 +21,7 @@ interface NativeBridge {
   onExternalLink?: (url: string) => void;
   onCopyText?: (text: string) => void;
   setSwipeBlocked?: (blocked: boolean) => void;
+  onEdit?: (text: string) => void;
   onReady?: () => void;
 }
 
@@ -26,6 +30,7 @@ declare global {
     memoIsleBridge?: NativeBridge;
     MemoIsleReader?: {
       renderNote: (payload: RenderPayload | string) => Promise<void>;
+      style: (options: Typography) => void;
       setTheme: (theme: 'light' | 'dark') => void;
       scrollToHeading: (headingId: string) => void;
       scrollToSearchMatch: (query: string, matchIndex?: number) => void;
@@ -36,48 +41,6 @@ declare global {
 const printPage = document.documentElement.hasAttribute('data-print');
 let currentTheme: 'light' | 'dark' = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 let lastPayload: RenderPayload | null = null;
-
-function configureMermaid(theme: 'light' | 'dark'): void {
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: 'strict',
-    theme: theme === 'dark' ? 'dark' : 'neutral',
-    themeVariables: theme === 'dark' ? {
-      background: '#23272b', primaryColor: '#203d40', primaryBorderColor: '#64b9b2',
-      primaryTextColor: '#eef5f5', lineColor: '#92a6b1', edgeLabelBackground: '#23272b',
-      clusterBkg: '#1d2227', clusterBorder: '#47565e'
-    } : {},
-    fontFamily: '"HarmonyOS Sans SC", "HarmonyOS Sans", sans-serif',
-    flowchart: { useMaxWidth: true, htmlLabels: true },
-    sequence: { useMaxWidth: true }
-  });
-}
-
-// Inline Mermaid "style" and "classDef" fills override the diagram theme.
-function adaptDarkFlowchart(container: HTMLElement): void {
-  for (const node of container.querySelectorAll<SVGGElement>('svg g.node, svg g.cluster')) {
-    const shape = node.querySelector<SVGElement>('.label-container, rect, polygon, circle, ellipse, path');
-    if (!shape) continue;
-    const rgb = getComputedStyle(shape).fill.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
-    if (!rgb) continue;
-    const [r, g, b] = rgb.slice(1).map(Number);
-    const lightness = Math.max(r, g, b) + Math.min(r, g, b);
-    if (lightness > 230) {
-      // Keep the original hue, but bring pastel and vivid fills down to dark surfaces.
-      const min = Math.min(r, g, b);
-      const range = Math.max(52, r - min, g - min, b - min);
-      const channels = [r, g, b].map(c => (c - min) / range);
-      const tint = (base: number, amount: number) =>
-        `rgb(${channels.map(c => Math.round(base + c * amount)).join(',')})`;
-      shape.style.setProperty('fill', tint(36, 34), 'important');
-      shape.style.setProperty('stroke', tint(121, 93), 'important');
-    }
-    for (const label of node.querySelectorAll<SVGElement | HTMLElement>('text, tspan, .nodeLabel, .nodeLabel *, .cluster-label span')) {
-      label.style.setProperty('color', '#eef5f5', 'important');
-      label.style.setProperty('fill', '#eef5f5', 'important');
-    }
-  }
-}
 
 function applyTheme(theme: 'light' | 'dark'): void {
   if (printPage) theme = 'light';
@@ -106,6 +69,7 @@ function scrollToHeadingByIdOrText(target: string): void {
 async function renderNote(raw: RenderPayload | string): Promise<void> {
   const payload: RenderPayload = typeof raw === 'string' ? JSON.parse(raw) : raw;
   lastPayload = payload;
+  if (!printPage) applyTypography(payload);
 
   if (payload.theme) {
     applyTheme(payload.theme);
@@ -301,62 +265,31 @@ function setupInteractions(): void {
     lightbox.hidden = true;
   });
 
-  setupCodeBlockTouchGuard();
+  setupSwipeGuard();
 }
 
-/**
- * Only block global left/right drawer swipes when the touch starts inside a
- * horizontally overflowing <pre> code block. All other elements (prose, tables,
- * callouts, headings, blank area) stay 100% swipeable via native ArkUI PanGesture.
- */
-function isInsideOverflowingCodeBlock(target: EventTarget | null): boolean {
-  let cur: HTMLElement | null =
-    target instanceof HTMLElement
-      ? target
-      : target instanceof Node
-      ? target.parentElement
-      : null;
-  while (cur && cur !== document.body && cur !== document.documentElement) {
-    if (cur.tagName === 'PRE') {
-      return cur.scrollWidth > cur.clientWidth + 2;
-    }
-    cur = cur.parentElement;
-  }
-  return false;
-}
+function setupSwipeGuard(): void {
+  let releaseTimer = 0;
+  let blocked = false;
+  document.addEventListener('touchstart', ev => {
+    clearTimeout(releaseTimer);
+    blocked = ev.touches.length > 1 || (window.visualViewport?.scale ?? 1) > 1.01 ||
+      isHorizontalScroller(ev.target);
+    window.memoIsleBridge?.setSwipeBlocked?.(blocked);
+  }, { passive: true, capture: true });
 
-function setupCodeBlockTouchGuard(): void {
-  let releaseTimer: number | null = null;
-
-  document.addEventListener(
-    'touchstart',
-    (ev: TouchEvent) => {
-      if (releaseTimer !== null) {
-        window.clearTimeout(releaseTimer);
-        releaseTimer = null;
-      }
-      const blocked = isInsideOverflowingCodeBlock(ev.target);
-      window.memoIsleBridge?.setSwipeBlocked?.(blocked);
-    },
-    { passive: true, capture: true }
-  );
-
-  const scheduleRelease = () => {
-    if (releaseTimer !== null) {
-      window.clearTimeout(releaseTimer);
-    }
-    releaseTimer = window.setTimeout(() => {
-      releaseTimer = null;
-      window.memoIsleBridge?.setSwipeBlocked?.(false);
-    }, 180);
+  const release = (ev: TouchEvent) => {
+    if (ev.touches.length || !blocked) return;
+    // The native recognizer may finish just after the WebView's touchend.
+    releaseTimer = window.setTimeout(() => window.memoIsleBridge?.setSwipeBlocked?.(false), 220);
   };
-
-  document.addEventListener('touchend', scheduleRelease, { passive: true, capture: true });
-  document.addEventListener('touchcancel', scheduleRelease, { passive: true, capture: true });
+  document.addEventListener('touchend', release, { passive: true, capture: true });
+  document.addEventListener('touchcancel', release, { passive: true, capture: true });
 }
 
 window.MemoIsleReader = {
   renderNote,
+  style: applyTypography,
   setTheme(theme: 'light' | 'dark') {
     const changed = theme !== currentTheme;
     applyTheme(theme);

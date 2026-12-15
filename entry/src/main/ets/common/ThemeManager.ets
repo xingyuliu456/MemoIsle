@@ -1,6 +1,8 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { StorageKeys } from './Constants';
 
+import { LIGHT_ACCENTS, DARK_ACCENTS, DISPLAY_KEY, DisplayPrefs } from './DisplayPrefs';
+
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 export interface ThemePalette {
@@ -56,14 +58,22 @@ export class ThemeManager {
     return systemMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
   }
 
-  public static getPalette(systemMode: number, pref: ThemePreference): ThemePalette {
-    return ThemeManager.resolveIsDark(systemMode, pref) ? DARK_PALETTE : LIGHT_PALETTE;
+  public static getPalette(systemMode: number, pref: ThemePreference, index: number = 0): ThemePalette {
+    const base = ThemeManager.resolveIsDark(systemMode, pref) ? DARK_PALETTE : LIGHT_PALETTE;
+    if (!index) return base;
+    const accent = (base.isDark ? DARK_ACCENTS : LIGHT_ACCENTS)[index] || base.accent;
+    return {
+      bg: base.bg, surface: base.surface, surfaceElevated: base.surfaceElevated, border: base.border,
+      textPrimary: base.textPrimary, textSecondary: base.textSecondary, danger: base.danger,
+      warning: base.warning, isDark: base.isDark, accent: accent,
+      accentSoft: (base.isDark ? '#29' : '#1F') + accent.slice(1)
+    };
   }
 
   public static getCurrentPalette(): ThemePalette {
     const sysMode = AppStorage.get<number>(StorageKeys.COLOR_MODE) ??
       ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
     const pref = AppStorage.get<ThemePreference>(StorageKeys.THEME_PREF) ?? 'system';
-    return ThemeManager.getPalette(sysMode, pref);
+    return ThemeManager.getPalette(sysMode, pref, AppStorage.get<DisplayPrefs>(DISPLAY_KEY)?.accent);
   }
 }

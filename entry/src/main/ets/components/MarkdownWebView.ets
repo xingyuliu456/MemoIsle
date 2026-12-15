@@ -1,3 +1,4 @@
+import { DISPLAY_KEY, DisplayPrefs, DARK_ACCENTS, LIGHT_ACCENTS } from '../common/DisplayPrefs';
 import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
@@ -14,7 +15,7 @@ export interface WebLinkClickPayload {
   heading: string;
 }
 
-interface WebRenderMessage {
+interface WebRenderMessage extends WebTypography {
   markdown: string;
   embeds: EmbeddedNote[];
   notePath: string;
@@ -22,7 +23,19 @@ interface WebRenderMessage {
   scrollToHeading: string;
 }
 
+interface WebTypography {
+  bodyFont: string;
+  bodySize: number;
+  accent: string;
+}
+
 class ReaderBridgeProxy {
+  editCallback: (text: string) => void = () => {};
+
+  public onEdit(text: string): void {
+    if (typeof text === 'string') this.editCallback(text);
+  }
+
   private onLinkCb: (payload: WebLinkClickPayload) => void;
   private onTocCb: (toc: TocItem[]) => void;
   private onSwipeBlockedCb: (blocked: boolean) => void;
@@ -90,7 +103,7 @@ class ReaderBridgeProxy {
   }
 
   public onReady(): void {
-    this.onReadyCb();
+    setTimeout(() => this.onReadyCb(), 0);
   }
 }
 
@@ -101,6 +114,10 @@ export struct MarkdownWebView {
   @Prop @Watch('onContentOrThemeChanged') notePath: string = '';
   @Prop @Watch('onThemeChanged') isDark: boolean = false;
   @Prop @Watch('onContentOrThemeChanged') paused: boolean = false;
+  @StorageProp(DISPLAY_KEY) @Watch('updateTypography') prefs: DisplayPrefs = new DisplayPrefs();
+  @Prop liveMode: boolean = false;
+  onEdit: (value: string) => void = () => {};
+  private liveInitialized: boolean = false;
   @Prop printMode: boolean = false;
   @Prop scrollToHeading: string = '';
 
@@ -118,7 +135,7 @@ export struct MarkdownWebView {
   aboutToAppear(): void {
     // Keep the same document when the app theme or edit mode changes.
     const query = this.printMode ? 'print=1' : (this.isDark ? 'theme=dark' : 'theme=light');
-    this.initialUrl = `${AppConstants.APP_ORIGIN}index.html?${query}`;
+    this.initialUrl = `${AppConstants.APP_ORIGIN}${this.liveMode ? 'live.html' : 'index.html'}?${query}`;
     this.bridge = new ReaderBridgeProxy(
       (payload: WebLinkClickPayload) => this.onLinkClick(payload),
       (toc: TocItem[]) => this.onTocReady(toc),
@@ -132,7 +149,13 @@ export struct MarkdownWebView {
         }
       }
     );
+    if (this.liveMode) this.bridge.editCallback = (text: string) => this.onEdit(text);
     this.onControllerReady(this.controller);
+  }
+
+  aboutToDisappear(): void {
+    if (this.bridge) this.bridge.editCallback = () => {};
+    this.webReady = false;
   }
 
   private async openExternalLink(url: string): Promise<void> {
@@ -164,13 +187,30 @@ export struct MarkdownWebView {
     if (!this.webReady || this.printMode || this.paused) {
       return;
     }
+    this.updateTypography();
     const themeStr = this.isDark ? 'dark' : 'light';
     void this.controller.runJavaScript(`window.MemoIsleReader && window.MemoIsleReader.setTheme('${themeStr}')`);
   }
 
+  private accent(): string {
+    return (this.isDark ? DARK_ACCENTS : LIGHT_ACCENTS)[this.prefs.accent];
+  }
+
+  private updateTypography(): void {
+    if (!this.webReady || this.printMode || this.paused) return;
+    const options: WebTypography = {
+      bodyFont: this.prefs.bodyFont, bodySize: this.prefs.bodySize, accent: this.accent()
+    };
+    void this.controller.runJavaScript(`window.MemoIsleReader?.style(${JSON.stringify(options)})`);
+  }
+
   private pushRenderToWeb(): void {
+    // The live editor owns its document, selection and IME state after initialization.
+    if (this.liveMode && this.liveInitialized) return;
+    this.liveInitialized = this.liveMode;
     const vault = VaultManager.getInstance();
     const msg: WebRenderMessage = {
+      bodyFont: this.prefs.bodyFont, bodySize: this.prefs.bodySize, accent: this.accent(),
       embeds: this.markdown.includes('![') ? collectEmbeds(this.notePath, this.markdown,
         vault.listMarkdownFiles(), (path: string) => vault.readText(path)) : [],
       markdown: this.markdown,
@@ -248,11 +288,11 @@ export struct MarkdownWebView {
       .forceDarkAccess(false)
       .domStorageAccess(true)
       .cacheMode(CacheMode.None)
-      .zoomAccess(true)
+      .zoomAccess(!this.liveMode)
       .javaScriptProxy({
         object: this.bridge!,
         name: 'memoIsleBridge',
-        methodList: ['onLinkClick', 'onTocReady', 'onRenderDone', 'onExternalLink', 'onCopyText', 'setSwipeBlocked', 'onReady'],
+        methodList: this.liveMode ? ['onEdit', 'onReady'] : ['onLinkClick', 'onTocReady', 'onRenderDone', 'onExternalLink', 'onCopyText', 'setSwipeBlocked', 'onReady'],
         controller: this.controller
       })
       .onInterceptRequest((event) => {

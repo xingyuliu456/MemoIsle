@@ -1,3 +1,4 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { router } from '@kit.ArkUI';
 import { StorageKeys } from '../common/Constants';
 import { ThemeManager, ThemePalette, ThemePreference } from '../common/ThemeManager';
@@ -7,6 +8,7 @@ import { IndexService } from '../services/IndexService';
 @Entry
 @Component
 struct SearchPage {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
   @StorageProp(StorageKeys.COLOR_MODE) colorMode: number = 0;
   @StorageProp(StorageKeys.THEME_PREF) themePref: ThemePreference = 'system';
 
@@ -16,7 +18,7 @@ struct SearchPage {
   private debounceTimer: number = -1;
 
   private getPalette(): ThemePalette {
-    return ThemeManager.getPalette(this.colorMode, this.themePref);
+    return ThemeManager.getPalette(this.colorMode, this.themePref, this.prefs.accent);
   }
 
   private runSearch(text: string): void {
@@ -76,17 +78,17 @@ struct SearchPage {
       if (this.isSearching) {
         Row({ space: 8 }) {
           LoadingProgress().width(20).height(20).color(this.getPalette().accent)
-          Text('正在检索知识库...').fontSize(13).fontColor(this.getPalette().textSecondary)
+          Text('正在检索知识库...').fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans').fontColor(this.getPalette().textSecondary)
         }
         .margin({ top: 32 })
       } else if (this.query.trim().length === 0) {
         Text('输入关键词以检索整个知识库（支持标题、大纲与全文）')
-          .fontSize(13)
+          .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.getPalette().textSecondary)
           .margin({ top: 48 })
       } else if (this.results.length === 0) {
         Text(`未找到包含「${this.query}」的笔记`)
-          .fontSize(14)
+          .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.getPalette().textSecondary)
           .margin({ top: 48 })
       } else {
@@ -96,7 +98,7 @@ struct SearchPage {
               Column({ space: 5 }) {
                 Row({ space: 6 }) {
                   Text(hit.title)
-                    .fontSize(15)
+                    .fontSize(this.prefs.uiSize * 15 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.getPalette().textPrimary)
                     .maxLines(1)
@@ -104,7 +106,7 @@ struct SearchPage {
                     .layoutWeight(1)
 
                   Text(this.areaBadge(hit.matchArea))
-                    .fontSize(11)
+                    .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                     .fontColor(this.getPalette().accent)
                     .backgroundColor(this.getPalette().accentSoft)
                     .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -113,13 +115,13 @@ struct SearchPage {
                 .width('100%')
 
                 Text(hit.path)
-                  .fontSize(11)
+                  .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontColor(this.getPalette().textSecondary)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
 
                 Text(hit.snippet)
-                  .fontSize(13)
+                  .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontColor(this.getPalette().textSecondary)
                   .maxLines(2)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })

@@ -1,8 +1,10 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { ConflictItem, ConflictResolution } from '../models/SyncModels';
 import { ThemePalette } from '../common/ThemeManager';
 
 @CustomDialog
 export struct ConflictDialog {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
   controller: CustomDialogController;
   @Prop conflict: ConflictItem = {
     path: '',
@@ -31,19 +33,19 @@ export struct ConflictDialog {
   build() {
     Column({ space: 12 }) {
       Text('检测到双端同步冲突')
-        .fontSize(18)
+        .fontSize(this.prefs.uiSize * 18 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontWeight(FontWeight.Bold)
         .fontColor(this.palette.warning)
         .width('100%')
 
       Text(`文件：${this.conflict.path}`)
-        .fontSize(14)
+        .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontWeight(FontWeight.Medium)
         .fontColor(this.palette.textPrimary)
         .width('100%')
 
       Text('该笔记在你上次同步后，远端与本机同时发生了修改。为防止数据丢失，请选择处理方式：')
-        .fontSize(13)
+        .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontColor(this.palette.textSecondary)
         .width('100%')
 
@@ -51,7 +53,7 @@ export struct ConflictDialog {
         .type(ButtonType.Capsule)
         .width('100%')
         .height(42)
-        .fontSize(13)
+        .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontColor('#FFFFFF')
         .backgroundColor(this.palette.accent)
         .onClick(() => {
@@ -63,7 +65,7 @@ export struct ConflictDialog {
         .type(ButtonType.Capsule)
         .width('100%')
         .height(40)
-        .fontSize(13)
+        .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontColor(this.palette.textPrimary)
         .backgroundColor(this.palette.surface)
         .onClick(() => {
@@ -75,7 +77,7 @@ export struct ConflictDialog {
         .type(ButtonType.Capsule)
         .width('100%')
         .height(40)
-        .fontSize(13)
+        .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
         .fontColor(this.palette.danger)
         .backgroundColor(this.palette.surface)
         .onClick(() => {

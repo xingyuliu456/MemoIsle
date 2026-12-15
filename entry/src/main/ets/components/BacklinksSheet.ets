@@ -1,9 +1,11 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
 import { LinkEdgeRecord } from '../models/VaultModels';
 import { PathUtils } from '../common/PathUtils';
 import { ThemePalette } from '../common/ThemeManager';
 
 @Component
 export struct BacklinksSheet {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
   @Prop backlinks: LinkEdgeRecord[] = [];
   @Prop outlinks: LinkEdgeRecord[] = [];
   @Prop palette: ThemePalette = {
@@ -29,7 +31,7 @@ export struct BacklinksSheet {
     Column() {
       Row() {
         Text('双链关系')
-          .fontSize(17)
+          .fontSize(this.prefs.uiSize * 17 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontWeight(FontWeight.Bold)
           .fontColor(this.palette.textPrimary)
           .layoutWeight(1)
@@ -37,7 +39,7 @@ export struct BacklinksSheet {
         Button('关闭')
           .type(ButtonType.Capsule)
           .height(30)
-          .fontSize(12)
+          .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.palette.textSecondary)
           .backgroundColor(this.palette.surface)
           .onClick(() => this.onClose())
@@ -49,7 +51,7 @@ export struct BacklinksSheet {
         Button(`反向链接 (${this.backlinks.length})`)
           .type(ButtonType.Capsule)
           .height(32)
-          .fontSize(13)
+          .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.activeTab === 0 ? '#FFFFFF' : this.palette.textPrimary)
           .backgroundColor(this.activeTab === 0 ? this.palette.accent : this.palette.surface)
           .onClick(() => {
@@ -59,7 +61,7 @@ export struct BacklinksSheet {
         Button(`出链 (${this.outlinks.length})`)
           .type(ButtonType.Capsule)
           .height(32)
-          .fontSize(13)
+          .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.activeTab === 1 ? '#FFFFFF' : this.palette.textPrimary)
           .backgroundColor(this.activeTab === 1 ? this.palette.accent : this.palette.surface)
           .onClick(() => {
@@ -76,7 +78,7 @@ export struct BacklinksSheet {
           if (this.backlinks.length === 0) {
             ListItem() {
               Text('暂无其他笔记引用当前页面')
-                .fontSize(13)
+                .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontColor(this.palette.textSecondary)
                 .padding(24)
                 .width('100%')
@@ -87,15 +89,15 @@ export struct BacklinksSheet {
               ListItem() {
                 Column({ space: 4 }) {
                   Text(PathUtils.stem(edge.sourcePath))
-                    .fontSize(14)
+                    .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.palette.accent)
                   Text(edge.sourcePath)
-                    .fontSize(11)
+                    .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                     .fontColor(this.palette.textSecondary)
                   if (edge.contextSnippet) {
                     Text(edge.contextSnippet)
-                      .fontSize(12)
+                      .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                       .fontColor(this.palette.textPrimary)
                       .maxLines(2)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -114,7 +116,7 @@ export struct BacklinksSheet {
           if (this.outlinks.length === 0) {
             ListItem() {
               Text('当前笔记未链接到其他内部笔记')
-                .fontSize(13)
+                .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontColor(this.palette.textSecondary)
                 .padding(24)
                 .width('100%')
@@ -125,11 +127,11 @@ export struct BacklinksSheet {
               ListItem() {
                 Column({ space: 4 }) {
                   Text(PathUtils.stem(edge.targetPath))
-                    .fontSize(14)
+                    .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.palette.accent)
                   Text(edge.targetPath)
-                    .fontSize(11)
+                    .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                     .fontColor(this.palette.textSecondary)
                 }
                 .width('100%')

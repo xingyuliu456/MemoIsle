@@ -1,3 +1,5 @@
+import { DISPLAY_KEY, DisplayPrefs } from '../common/DisplayPrefs';
+import { DrawerTapGuard } from '../common/DrawerTapGuard';
 import { GlassSurface } from '../common/GlassSurface';
 import { LinkEdgeRecord, TocItem } from '../models/VaultModels';
 import { PathUtils } from '../common/PathUtils';
@@ -11,6 +13,8 @@ interface TextMatchItem {
 
 @Component
 export struct OutlineDrawer {
+  @StorageProp(DISPLAY_KEY) prefs: DisplayPrefs = new DisplayPrefs();
+  private tapGuard: DrawerTapGuard = new DrawerTapGuard();
   @Prop noteTitle: string = '';
   @Prop noteContent: string = '';
   @Prop tocItems: TocItem[] = [];
@@ -188,7 +192,7 @@ export struct OutlineDrawer {
 
         TextInput({ text: this.searchQuery, placeholder: '输入并搜索本文大纲或正文...' })
           .height(38)
-          .fontSize(14)
+          .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
           .fontColor(this.palette.textPrimary)
           .placeholderColor(this.palette.textSecondary)
           .backgroundColor(Color.Transparent)
@@ -209,6 +213,7 @@ export struct OutlineDrawer {
           .margin({ right: 6 })
           .backgroundColor(this.palette.surface)
           .onClick(() => {
+            if (!this.tapGuard.allow()) return;
             this.searchQuery = '';
           })
         }
@@ -228,7 +233,7 @@ export struct OutlineDrawer {
       .height(38)
       .buttonStyle(ButtonStyleMode.NORMAL)
       .attributeModifier(new GlassSurface<ButtonAttribute>(this.palette))
-      .onClick(() => this.onCloseDrawer())
+      .onClick(() => { if (this.tapGuard.allow()) this.onCloseDrawer(); })
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 12, bottom: 10 })
@@ -244,19 +249,19 @@ export struct OutlineDrawer {
             if (this.getVisibleTocItems().length === 0 && this.searchQuery.trim().length === 0) {
               Column({ space: 6 }) {
                 Text('当前笔记暂无标题大纲')
-                  .fontSize(14)
+                  .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.palette.textSecondary)
                 Text('在顶部输入框可直接搜索本文正文关键词')
-                  .fontSize(12)
+                  .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontColor(this.palette.textSecondary)
               }
               .width('100%')
-              .padding({ top: 72, left: 24, right: 24 })
+              .padding({ top: 24, left: 24, right: 24 })
             } else {
               if (this.searchQuery.trim().length > 0 && this.getVisibleTocItems().length > 0) {
                 Text(`匹配大纲 (${this.getVisibleTocItems().length})`)
-                  .fontSize(11)
+                  .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.palette.textSecondary)
                   .padding({ left: 12, top: 4, bottom: 4 })
@@ -285,7 +290,7 @@ export struct OutlineDrawer {
                         .height(13)
                         .fillColor(this.palette.textSecondary)
                         .padding(2)
-                        .onClick(() => this.toggleCollapse(item.id))
+                        .onClick(() => { if (this.tapGuard.allow()) this.toggleCollapse(item.id); })
                     } else {
                       Blank().width(13)
                     }
@@ -297,7 +302,7 @@ export struct OutlineDrawer {
                       .maxLines(2)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .layoutWeight(1)
-                      .onClick(() => this.onSelectHeading(item.id))
+                      .onClick(() => { if (this.tapGuard.allow()) this.onSelectHeading(item.id); })
                   }
                   .width('100%')
                   .padding({
@@ -316,7 +321,7 @@ export struct OutlineDrawer {
             // Single-file full-text search matches when user types a query
             if (this.searchQuery.trim().length > 0) {
               Text(`本文正文匹配 (${this.getSingleFileTextMatches().length})`)
-                .fontSize(11)
+                .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.palette.accent)
                 .padding({ left: 12, top: 14, bottom: 6 })
@@ -324,7 +329,7 @@ export struct OutlineDrawer {
 
               if (this.getSingleFileTextMatches().length === 0) {
                 Text(`当前笔记正文中未找到「${this.searchQuery.trim()}」`)
-                  .fontSize(13)
+                  .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                   .fontColor(this.palette.textSecondary)
                   .padding({ left: 12, top: 4, bottom: 12 })
                   .width('100%')
@@ -334,10 +339,10 @@ export struct OutlineDrawer {
                   (hit: TextMatchItem) => {
                     Column({ space: 3 }) {
                       Text(`第 ${hit.lineNumber} 行`)
-                        .fontSize(11)
+                        .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                         .fontColor(this.palette.accent)
                       Text(hit.snippet)
-                        .fontSize(13)
+                        .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                         .fontColor(this.palette.textPrimary)
                         .maxLines(2)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -348,7 +353,7 @@ export struct OutlineDrawer {
                     .margin({ bottom: 6 })
                     .borderRadius(10)
                     .backgroundColor(this.palette.surface)
-                    .onClick(() => this.onSelectSearchMatch(this.searchQuery.trim(), hit.matchIndex))
+                    .onClick(() => { if (this.tapGuard.allow()) this.onSelectSearchMatch(this.searchQuery.trim(), hit.matchIndex); })
                   },
                   (hit: TextMatchItem) => `m_${hit.matchIndex}_${hit.lineNumber}`
                 )
@@ -359,13 +364,15 @@ export struct OutlineDrawer {
           .padding({ left: 10, right: 10, top: 4, bottom: 20 })
         }
         .layoutWeight(1)
+        .align(Alignment.TopStart)
+        .width('100%')
         .scrollBar(BarState.Auto)
       } else if (this.activeTab === 1) {
         List({ space: 8 }) {
           if (this.getFilteredBacklinks().length === 0) {
             ListItem() {
               Text('暂无反向链接')
-                .fontSize(13)
+                .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontColor(this.palette.textSecondary)
                 .padding(48)
                 .width('100%')
@@ -378,15 +385,15 @@ export struct OutlineDrawer {
                 ListItem() {
                   Column({ space: 4 }) {
                     Text(PathUtils.stem(edge.sourcePath))
-                      .fontSize(14)
+                      .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.palette.accent)
                     Text(edge.sourcePath)
-                      .fontSize(11)
+                      .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                       .fontColor(this.palette.textSecondary)
                     if (edge.contextSnippet) {
                       Text(edge.contextSnippet)
-                        .fontSize(12)
+                        .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                         .fontColor(this.palette.textPrimary)
                         .maxLines(2)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -397,7 +404,7 @@ export struct OutlineDrawer {
                   .padding(12)
                   .borderRadius(12)
                   .backgroundColor(this.palette.surface)
-                  .onClick(() => this.onSelectNote(edge.sourcePath))
+                  .onClick(() => { if (this.tapGuard.allow()) this.onSelectNote(edge.sourcePath); })
                 }
               },
               (edge: LinkEdgeRecord, idx: number) => `in_${edge.sourcePath}_${idx}`
@@ -412,7 +419,7 @@ export struct OutlineDrawer {
           if (this.getFilteredOutlinks().length === 0) {
             ListItem() {
               Text('暂无内部出链')
-                .fontSize(13)
+                .fontSize(this.prefs.uiSize * 13 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                 .fontColor(this.palette.textSecondary)
                 .padding(48)
                 .width('100%')
@@ -425,11 +432,11 @@ export struct OutlineDrawer {
                 ListItem() {
                   Column({ space: 4 }) {
                     Text(PathUtils.stem(edge.targetPath))
-                      .fontSize(14)
+                      .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.palette.accent)
                     Text(edge.targetPath)
-                      .fontSize(11)
+                      .fontSize(this.prefs.uiSize * 11 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
                       .fontColor(this.palette.textSecondary)
                   }
                   .width('100%')
@@ -437,7 +444,7 @@ export struct OutlineDrawer {
                   .padding(12)
                   .borderRadius(12)
                   .backgroundColor(this.palette.surface)
-                  .onClick(() => this.onSelectNote(edge.targetPath))
+                  .onClick(() => { if (this.tapGuard.allow()) this.onSelectNote(edge.targetPath); })
                 }
               },
               (edge: LinkEdgeRecord, idx: number) => `out_${edge.targetPath}_${idx}`
@@ -455,38 +462,40 @@ export struct OutlineDrawer {
           Button(`大纲 ${this.tocItems.length}`)
             .type(ButtonType.Capsule)
             .height(34)
-            .fontSize(12)
+            .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .layoutWeight(1)
             .fontColor(this.activeTab === 0 ? '#FFFFFF' : this.palette.textPrimary)
             .backgroundColor(this.activeTab === 0 ? this.palette.accent : Color.Transparent)
             .onClick(() => {
+              if (!this.tapGuard.allow()) return;
               this.activeTab = 0;
             })
 
           Button(`反链 ${this.backlinks.length}`)
             .type(ButtonType.Capsule)
             .height(34)
-            .fontSize(12)
+            .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .layoutWeight(1)
             .fontColor(this.activeTab === 1 ? '#FFFFFF' : this.palette.textPrimary)
             .backgroundColor(this.activeTab === 1 ? this.palette.accent : Color.Transparent)
             .onClick(() => {
+              if (!this.tapGuard.allow()) return;
               this.activeTab = 1;
             })
 
           Button(`出链 ${this.outlinks.length}`)
             .type(ButtonType.Capsule)
             .height(34)
-            .fontSize(12)
+            .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .layoutWeight(1)
             .fontColor(this.activeTab === 2 ? '#FFFFFF' : this.palette.textPrimary)
             .backgroundColor(this.activeTab === 2 ? this.palette.accent : Color.Transparent)
             .onClick(() => {
+              if (!this.tapGuard.allow()) return;
               this.activeTab = 2;
             })
 
-          if (this.activeTab === 0) {
-            Button({ type: ButtonType.Circle }) {
+          Button({ type: ButtonType.Circle }) {
               Image(
                 this.collapsedIds.length > 0
                   ? $r('app.media.ic_expand_all')
@@ -499,8 +508,10 @@ export struct OutlineDrawer {
             .width(34)
             .height(34)
             .backgroundColor(Color.Transparent)
-            .onClick(() => this.toggleCollapseAll())
-          }
+            .enabled(this.activeTab === 0 && this.tocItems.length > 0)
+            .opacity(this.activeTab === 0 && this.tocItems.length > 0 ? 1 : 0.28)
+            .accessibilityText('展开或折叠大纲')
+            .onClick(() => { if (this.tapGuard.allow()) this.toggleCollapseAll(); })
         }
         .width('100%')
         .padding({ left: 6, right: 6, top: 4, bottom: 4 })
@@ -510,13 +521,13 @@ export struct OutlineDrawer {
         // Current Note Title & Word Count Footer
         Column({ space: 2 }) {
           Text(this.noteTitle || '当前笔记')
-            .fontSize(14)
+            .fontSize(this.prefs.uiSize).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .fontWeight(FontWeight.Medium)
             .fontColor(this.palette.textPrimary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.getStatsLabel())
-            .fontSize(12)
+            .fontSize(this.prefs.uiSize * 12 / 14).fontFamily(this.prefs.uiFont || 'HarmonyOS Sans')
             .fontColor(this.palette.textSecondary)
         }
         .width('100%')
@@ -532,9 +543,13 @@ export struct OutlineDrawer {
     .width('100%')
     .height('100%')
     .backgroundColor(this.palette.bg)
-    .parallelGesture(
-      PanGesture({ direction: PanDirection.Horizontal, distance: 28 })
+    .onTouch((event: TouchEvent) => this.tapGuard.track(event))
+    .priorityGesture(
+      PanGesture({ direction: PanDirection.Horizontal, distance: 16 })
+        .onActionStart(() => this.tapGuard.block())
+        .onActionUpdate(() => this.tapGuard.block())
         .onActionEnd((event: GestureEvent) => {
+          this.tapGuard.block();
           // Swipe right to dismiss the right-side outline drawer
           if (event.offsetX > 55 && Math.abs(event.offsetX) > Math.abs(event.offsetY) * 1.3) {
             this.onCloseDrawer();

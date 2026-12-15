@@ -1,0 +1,17 @@
+html, body, #editor, #editor .cm-editor { height: 100%; }
+#editor .cm-editor { outline: none; font-family: inherit; }
+#editor .cm-scroller { font-family: inherit; line-height: 1.75; }
+#editor .cm-content {
+  padding: 14px 18px 45vh;
+  max-width: 780px;
+  margin: 0 auto;
+  width: 100%;
+  caret-color: var(--mi-accent);
+}
+#editor .cm-line { padding: 0; }
+#editor .mi-article { margin: 0; padding: 0; display: flow-root; }
+#editor .mi-article > :first-child { margin-top: 0; }
+#editor .mi-article > :last-child { margin-bottom: 0; }
+#editor .mi-article .mi-code-copy { display: none; }
+#editor .mi-article { white-space: normal; cursor: text; }
+#editor .cm-cursor { border-color: var(--mi-accent); }
